@@ -297,3 +297,15 @@ def test_navigation_is_five_tabs_and_six_more_sections():
 def test_session_meta_has_report_date(client, sid):
     meta = client.get(f"/api/session/{sid}").get_json()
     assert meta["report_date"][:10] == meta["as_of"][:10] == "2026-11-06"        # demo: wycena w dniu raportu
+
+
+def test_stylesheet_sizes_text_in_rem():
+    """Rozmiary pisma w rem (skalują się z systemowym powiększeniem tekstu); korzenia nie ustawiamy."""
+    import os
+    import re
+    css = open(os.path.join(os.path.dirname(__file__), "..", "web", "css", "app.css"), encoding="utf-8").read()
+    assert not re.findall(r"font-size:\s*\d+(?:\.\d+)?px", css)
+    assert not re.findall(r"font:[^;]*\b\d+(?:\.\d+)?px", css)
+    assert not re.search(r"(?:^|[\s,}])(?:html|:root)\s*\{[^}]*font-size", css)
+    assert "@media (min-width: 64em)" in css and "min-width: 1024px" not in css
+

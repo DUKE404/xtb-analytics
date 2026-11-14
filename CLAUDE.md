@@ -12,6 +12,9 @@ dokumentacja i opisy commitów są **po polsku**.
   na serwer pliki, nazwy plików albo ustawienia w postaci jawnej.
 - Nie wypisuj sekretów (DATABASE_URL, APP_PASSWORD, SECRET_KEY, ANTHROPIC_API_KEY) w logach, odpowiedziach ani commitach.
 - Założenia i decyzje projektowe dopisuj do `ASSUMPTIONS.md`; instrukcje dla użytkownika do `README.md`.
+- Front piszemy zgodnie z Modern Web Guidance (github.com/GoogleChrome/modern-web-guidance): natywne elementy
+  zamiast własnych (`<dialog>`, `<details>`, popover), rozmiary pisma w `rem` (meta text-scale), efekty w CSS
+  zamiast nasłuchu zdarzeń, szacunek dla `prefers-reduced-motion`. Szczegóły i wyjątki: `ASSUMPTIONS.md`.
 
 ## Uruchamianie i testy
 - Lokalnie: `./start.sh` (albo `make run` → `python -m server`). Bez `DATABASE_URL` konta trafiają do SQLite

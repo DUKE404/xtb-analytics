@@ -111,6 +111,7 @@ def new_page(browser, base_url, **kw):
 def wait_ready(pg):
     pg.wait_for_selector("#tabs:not([hidden])", timeout=60000)
     pg.wait_for_selector("main:not(.is-loading) .screen:not(.skeleton)", timeout=60000)
+    pg.wait_for_selector("html:not([data-transition])", state="attached", timeout=10000)   # koniec przenikania ekranów
     pg.wait_for_timeout(150)   # wykresy rysują się w następnej klatce
 
 
@@ -621,6 +622,8 @@ def test_markets_tab_curve_quotes_and_calendar(page, base_url):
     assert page.locator("#subnav button[aria-current='page']").inner_text() == "Stopy USA"
     assert "obligacji USA" in page.inner_text(".statement")
     # krzywa: trzy serie (dziś, tydzień, miesiąc temu) i odczyt pod palcem
+    page.wait_for_selector(".chart svg circle")
+    page.wait_for_selector("html:not([data-transition])", state="attached")     # po przenikaniu ekranów
     curve = page.locator(".chart svg").first
     assert page.locator(".legend").first.locator("li").count() == 3
     assert curve.locator("circle").count() >= 3 * 13
@@ -648,6 +651,38 @@ def test_markets_tab_curve_quotes_and_calendar(page, base_url):
     assert "Strefa euro" in page.inner_text("main")
     assert not page.locator("#viewbar").is_visible()                            # rynki nie zależą od okresu analizy
     shot(page, "97-markets-calendar")
+    assert not page.errors, page.errors
+
+
+def test_sheet_is_native_modal_dialog(page):
+    """Arkusz to <dialog> otwarty przez showModal(): strona pod spodem wyłączona, Esc zamyka, fokus wraca do przycisku."""
+    opener = page.locator("#bar-meta .view-btn")
+    opener.tap()
+    page.wait_for_selector("dialog.sheet[open]")
+    assert page.evaluate("document.querySelector('dialog.sheet').matches(':modal')")
+    name = page.evaluate("(() => { const d = document.querySelector('dialog.sheet'); "
+                         "return document.getElementById(d.getAttribute('aria-labelledby')).textContent })()")
+    assert name == "Widok portfela"
+    assert page.evaluate("document.querySelector('dialog.sheet').contains(document.activeElement)")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("dialog.sheet", state="detached")
+    assert page.evaluate("document.activeElement.classList.contains('view-btn')")         # fokus wrócił
+    assert page.locator("#sheet-backdrop").count() == 0                                  # bez własnej zasłony
+    assert not page.errors, page.errors
+
+
+def test_layout_survives_200_percent_text(page, base_url):
+    """Systemowe powiększenie tekstu (meta text-scale) - przy 200% nic nie wystaje poza ekran w poziomie."""
+    assert page.locator('meta[name="text-scale"][content="scale"]').count() == 1
+    page.add_style_tag(content="html { font-size: 200% !important; }")      # tylko w teście; aplikacja nie ustawia rozmiaru korzenia
+    for route in ("#/overview", "#/companies", "#/risk/risk-var", "#/markets/markets-rates", "#/more"):
+        page.goto(f"{base_url}/{route}")
+        if route != "#/more":
+            wait_ready(page)
+        page.wait_for_timeout(200)
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert overflow <= 1, f"{route}: poziome przewijanie o {overflow}px przy tekście 200%"
+        shot(page, "t200-" + route.strip("#/").replace("/", "-"), full=False)
     assert not page.errors, page.errors
 
 

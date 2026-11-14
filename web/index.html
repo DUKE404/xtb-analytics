@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>XTB Analytics</title>
   <meta name="description" content="Analityka portfela dla klienta XTB: wyniki, ryzyko, symulacje, podatki.">
-  <meta name="theme-color" content="#11181f">
+  <meta name="text-scale" content="scale">
+  <meta name="theme-color" content="#0c1217">
   <meta name="color-scheme" content="dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -23,8 +24,8 @@
       <h1 class="bar-title" id="bar-title">XTB Analytics</h1>
       <div class="bar-meta" id="bar-meta"></div>
     </header>
-    <nav class="subnav" id="subnav" aria-label="Sekcje działu" hidden></nav>
-    <div class="viewbar" id="viewbar" role="group" aria-label="Okres analizy" hidden></div>
+    <nav class="subnav hscroll" id="subnav" aria-label="Sekcje działu" hidden></nav>
+    <div class="viewbar hscroll" id="viewbar" role="group" aria-label="Okres analizy" hidden></div>
     <main id="main" tabindex="-1">
       <div class="boot" id="boot">
         <p class="boot-line">Łączę z serwerem…</p>
@@ -32,7 +33,6 @@
     </main>
     <nav class="tabs" id="tabs" aria-label="Główna nawigacja" hidden></nav>
   </div>
-  <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
   <noscript><p style="padding:24px;color:#edf0f2">Ta aplikacja wymaga włączonego JavaScriptu.</p></noscript>
   <script type="module" src="/js/app.js"></script>
 </body>

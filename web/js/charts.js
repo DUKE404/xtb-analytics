@@ -1,7 +1,7 @@
 // Wykresy SVG pisane pod telefon: pełna szerokość, odczyt pod palcem, bez zewnętrznych bibliotek.
 // Każda funkcja dostaje specyfikację z serwera (server/blocks.py) i zwraca element DOM.
 
-import { el, fmt, fmtAxis, fmtDate, isNum, niceTicks } from "./format.js";
+import { el, fmt, fmtAxis, fmtDate, isNum, niceTicks, scrollHints } from "./format.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const PAD = 16; // margines boczny = --card-pad; wykres idzie od krawędzi do krawędzi karty
@@ -155,7 +155,7 @@ function lineChart(spec) {
   };
 
   // ---- pasek narzędzi
-  const tools = el("div", { class: "chart-tools", role: "toolbar", "aria-label": "Zakres wykresu" });
+  const tools = el("div", { class: "chart-tools hscroll", role: "toolbar", "aria-label": "Zakres wykresu" });
   const presets = PRESETS.map((p) => ({ ...p, start: indexFrom(spec.x, p.from(spec.x[n - 1])) }))
     .filter((p) => p.start > 0 && n - 1 - p.start >= MIN_SPAN - 1);
   const chips = presets.map((p) => {
@@ -174,6 +174,7 @@ function lineChart(spec) {
     bubbles: true, detail: { since: lo > 0 ? spec.x[lo] : "", until: hi < n - 1 ? spec.x[hi] : "" },
   })));
   tools.append(...chips.map(([, b]) => b), all, el("span", { class: "spacer" }), zoomOut, zoomIn);
+  requestAnimationFrame(() => scrollHints(tools));
 
   const broadcast = joinGroup(spec.group, wrap, (from, to) => {
     const a = indexFrom(spec.x, from), b = indexTo(spec.x, to);

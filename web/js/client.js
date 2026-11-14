@@ -7,23 +7,33 @@ import { prefs } from "./store.js";
 
 // --------------------------------------------------------------------------- arkusz od dołu
 
+let sheetSeq = 0;
+
+/** Arkusz edycji: natywny <dialog> otwierany przez showModal(). Przeglądarka sama daje fokus w środku i jego
+ *  powrót do przycisku, zamknięcie klawiszem Esc i gestem „wstecz”, wyłączenie strony pod spodem i ::backdrop.
+ *  closedby="any": dotknięcie tła też zamyka (tam, gdzie przeglądarka tego nie zna - mała łatka niżej). */
 export function openSheet(titleText, build) {
-  const backdrop = document.getElementById("sheet-backdrop");
-  const sheet = el("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": titleText });
-  const close = () => {
-    sheet.remove();
-    backdrop.hidden = true;
-    document.removeEventListener("keydown", onKey);
-  };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
-  sheet.append(el("h2", {}, titleText), build(close));
-  backdrop.hidden = false;
-  backdrop.onclick = close;
-  document.addEventListener("keydown", onKey);
-  document.body.append(sheet);
-  const first = sheet.querySelector("input, select, button");
-  if (first) first.focus({ preventScroll: true });
+  const id = `sheet-title-${++sheetSeq}`;
+  const dialog = el("dialog", { class: "sheet", "aria-labelledby": id, closedby: "any" });
+  const close = () => { if (dialog.open) dialog.close(); };
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.append(el("h2", { id }, titleText), build(close));
+  document.body.append(dialog);
+  dialog.showModal();
+  if (!("closedBy" in HTMLDialogElement.prototype)) lightDismiss(dialog);
   return close;
+}
+
+/** Zamknięcie dotknięciem tła dla przeglądarek bez atrybutu closedby. Sprawdzam położenie palca, nie event.target:
+ *  dialog jest celem także dla własnych marginesów wewnętrznych, więc test celu zamykałby go przy dotknięciu treści. */
+function lightDismiss(dialog) {
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+  dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dialog.close(); });
 }
 
 function errorNote(err) {
@@ -297,7 +307,7 @@ export function importView(rerender, reloadAll) {
   const ledger = el("ul", { class: "ledger" }, rows.map(([k, v]) => el("li", {}, el("div", { class: "row" },
     el("span", { class: "label" }, k), el("span", { class: "value" }, fmt(v, "int"))))));
   ledger.append(el("li", {}, el("div", { class: "row" }, el("span", { class: "label" }, "Stan na"), el("span", { class: "value" }, fmtDate(s.as_of)))),
-    el("li", {}, el("div", { class: "row" }, el("span", { class: "label" }, "Notowania"), el("span", { class: "value", style: "font-size:14px;font-weight:500;white-space:normal" }, s.source))));
+    el("li", {}, el("div", { class: "row" }, el("span", { class: "label" }, "Notowania"), el("span", { class: "value", style: "font-size:0.875rem;font-weight:500;white-space:normal" }, s.source))));
   root.append(el("section", {}, el("h2", { class: "block-title" }, "Co wczytano"), ledger));
 
   if (s.warnings.length) {

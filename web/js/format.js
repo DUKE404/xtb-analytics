@@ -111,3 +111,28 @@ export function el(tag, attrs = {}, ...children) {
   }
   return node;
 }
+
+const observers = new WeakMap();
+
+/** Wygaszona krawędź przewijanego poziomo paska (klasa .hscroll w app.css). Przeglądarki z animacjami sterowanymi
+ *  przewijaniem robią to same w CSS; pozostałym IntersectionObserver ustawia .more-start / .more-end, obserwując
+ *  pierwszy i ostatni element paska. Wołać po każdym przerysowaniu zawartości paska. */
+export function scrollHints(scroller) {
+  if (!scroller || typeof IntersectionObserver === "undefined") return;
+  if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("animation-timeline", "scroll()")) return;
+  observers.get(scroller)?.disconnect();
+  const first = scroller.firstElementChild, last = scroller.lastElementChild;
+  scroller.classList.remove("more-start", "more-end");
+  if (!first) return;
+  // rootMargin: przy ułamkowych szerokościach skrajny element bywa o ułamek piksela „niewidoczny”
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, intersectionRatio } of entries) {
+      if (target === first) scroller.classList.toggle("more-start", intersectionRatio < 1);
+      if (target === last) scroller.classList.toggle("more-end", intersectionRatio < 1);
+    }
+  }, { root: scroller, threshold: 1, rootMargin: "1px" });
+  observer.observe(first);
+  if (last !== first) observer.observe(last);
+  observers.set(scroller, observer);
+}
+

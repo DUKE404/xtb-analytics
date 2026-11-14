@@ -438,3 +438,30 @@ kluczem z hasła użytkownika.
 - Nie podszywam się pod przeglądarkę, żeby obejść limity serwisów - używam tylko źródeł, które pozwalają na
   pobieranie przez aplikacje.
 
+### Zgodność z Modern Web Guidance (GoogleChrome/modern-web-guidance)
+Przejrzane przewodniki dotyczące tej aplikacji; pozostałe (karuzele, WebGL, passkeys, WebMCP, wbudowane AI…) nie mają
+tu zastosowania.
+- **Dialog**: arkusze edycji to natywny `<dialog>` otwierany `showModal()` z `closedby="any"` i `aria-labelledby`.
+  Fokus, Esc, gest „wstecz”, wyłączenie strony i powrót fokusu robi przeglądarka - usunięty ręczny kod i własna
+  zasłona `#sheet-backdrop`. Przewijanie nie przechodzi na stronę (`overscroll-behavior: contain` na dialogu
+  i `::backdrop`). Zamknięcie dotknięciem tła dla przeglądarek bez `closedby` - test położenia palca, nie celu.
+- **Powiększanie tekstu (respect-os-text-scale)**: `<meta name="text-scale" content="scale">`, wszystkie rozmiary
+  pisma w `rem`, punkty przełamania w `em`, wysokości pasków w `rem`; rozmiaru korzenia nie ustawiamy. Test: przy
+  tekście 200% nic nie wystaje w poziomie (etykiety dolnego paska i tytuł skracają się wielokropkiem).
+- **Wskazówki przewijania (scrollability-affordance-hints)**: wygaszanie krawędzi pasków w czystym CSS (maska
+  i animacja sterowana własną osią przewijania, `@property`), bez nasłuchu `scroll`. Przeglądarki bez
+  `animation-timeline` - `IntersectionObserver` na skrajnych elementach (format.js `scrollHints`).
+- **Motyw przeglądarki (browser-ui-theming)**: `accent-color`, `scrollbar-color`, `::selection`; tabele mają zwykły
+  pasek przewijania (`scrollbar-width: thin` jest za mały do chwytania). Kolor paska przeglądarki i manifestu =
+  nowe tło. Ukryte paski przewijania tylko tam, gdzie jest wygaszona krawędź.
+- **Rozwijanie sekcji (accordion, animate-to-intrinsic-sizes)**: `<details>` animowane przez `::details-content`
+  i `interpolate-size: allow-keywords`; przy „ogranicz ruch” bez animacji. Podpowiedzi metryk zostają na siatce
+  `0fr → 1fr` (działa wszędzie; skaner przewodnika szuka tylko sztuczki z `max-height`).
+- **Przejścia (same-document-transitions)**: zmiana ekranu z krótkim przenikaniem `startViewTransition` - tylko przy
+  nawigacji, nie przy przeliczeniu parametrów, i nie przy „ogranicz ruch”. Gdy element z fokusem znika, fokus
+  trafia na `<main>`. Podczas przejścia `<html data-transition>` (testy czekają na jego zniknięcie).
+- Bez zmian, bo już zgodne: formularz logowania (`autocomplete`, `required`, typy pól), treść tylko przez
+  `textContent` (bez `innerHTML`), `:focus-visible`, `prefers-reduced-motion`, `color-scheme`.
+- Świadomie pominięte: jasny motyw (aplikacja jest tylko ciemna; `color-scheme: dark` to deklaruje), kolory
+  w `oklch` (obecna paleta jest sprawdzona pod kątem kontrastu i daltonizmu).
+

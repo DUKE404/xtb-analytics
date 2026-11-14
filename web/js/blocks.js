@@ -228,7 +228,7 @@ export function controlInput(c, onChange) {
     const input = el("input", { type: "checkbox", id });
     input.checked = !!c.value;
     input.addEventListener("change", () => onChange(input.checked));
-    wrap.append(el("div", { class: "toggle" }, el("label", { for: id, style: "margin:0;font-size:15px;color:var(--ink)" }, c.label), input));
+    wrap.append(el("div", { class: "toggle" }, el("label", { for: id, style: "margin:0;font-size:0.9375rem;color:var(--ink)" }, c.label), input));
   } else {
     const numeric = c.type === "number";
     const input = el("input", { class: "field", id, type: "text", inputmode: numeric ? "decimal" : null, value: c.value ?? "",

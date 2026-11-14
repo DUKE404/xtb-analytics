@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { renderScreen } from "./blocks.js";
 import { aiView, errorNote, resetChat, importView, loginView, mappingView, moreView, periodLabel, settingsView, viewSheet } from "./client.js";
-import { el, fmtDate } from "./format.js";
+import { el, fmtDate, scrollHints } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
 const main = $("main"), tabsEl = $("tabs"), subnav = $("subnav"), barTitle = $("bar-title"), barMeta = $("bar-meta");
@@ -116,21 +116,6 @@ function drawViewbar() {
   scrollHints(bar);
 }
 
-/** Przewijany poziomo pasek: wygaszenie krawędzi tam, gdzie jest jeszcze coś do przewinięcia. */
-function scrollHints(node) {
-  const update = () => {
-    const more = node.scrollWidth - node.clientWidth > 2;
-    node.classList.toggle("fade-l", more && node.scrollLeft > 2);
-    node.classList.toggle("fade-r", more && node.scrollLeft < node.scrollWidth - node.clientWidth - 2);
-  };
-  if (!node.dataset.hints) {
-    node.dataset.hints = "1";
-    node.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-  }
-  requestAnimationFrame(update);
-}
-
 function drawSubnav(section, activeScreen) {
   const list = section?.screens || [];
   if (list.length < 2) { subnav.hidden = true; subnav.replaceChildren(); return; }
@@ -172,6 +157,28 @@ function show(node) {
   main.classList.remove("is-loading");
 }
 
+const calm = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
+
+/** Nowy ekran z krótkim przenikaniem (View Transitions), gdy przeglądarka je zna i użytkownik nie ogranicza ruchu.
+ *  Fokus: jeśli element z fokusem zniknął razem ze starym ekranem, fokus trafia na <main>, żeby czytnik ekranu
+ *  i klawiatura nie zostały w próżni. */
+function showScreen(node, token) {
+  const swap = () => { if (token === loadToken) show(node); };
+  const refocus = () => {
+    if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
+      main.focus({ preventScroll: true });
+    }
+  };
+  if (!document.startViewTransition || calm.matches || document.hidden) {
+    swap();
+    refocus();
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.transition = "1";          // trwa przejście (testy czekają, aż się skończy)
+  document.startViewTransition(swap).finished.finally(() => { delete root.dataset.transition; refocus(); });
+}
+
 function showLogin() {
   tabsEl.hidden = true;
   subnav.hidden = true;
@@ -196,7 +203,7 @@ async function loadServerScreen(name) {
     const payload = await api.screen(name, screenParams.get(name) || {});
     if (token !== loadToken) return;
     const y = had ? window.scrollY : 0;
-    show(renderScreen(payload, {
+    (had ? (n) => show(n) : (n) => showScreen(n, token))(renderScreen(payload, {
       onParams: (patch) => {
         screenParams.set(name, { ...(screenParams.get(name) || {}), ...patch });
         loadServerScreen(name);
