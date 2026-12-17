@@ -1023,3 +1023,24 @@ def test_benchmark_curves_rebase_to_window_start(page, base_url):
     assert "%" in fig.locator(".window-sum").inner_text()
     shot(page, "zoom-bench")
     assert not page.errors, page.errors
+
+
+def test_widget_section_copies_portfolio_text(browser, base_url, accounts, tmp_path):
+    """Dane i ustawienia: skład portfela dla widżetu Claude (bez Web Share: kopia i pole do skopiowania)."""
+    clean_vault(accounts)
+    ctx, pg = new_page(browser, base_url)
+    ui_login(pg)
+    wait_ready(pg)
+    pg.goto(base_url + "/#/import/settings")
+    pg.wait_for_selector("text=Widżet na ekranie głównym", timeout=30000)
+    assert "własny eksport" in pg.inner_text(".screen")          # w trybie demo widżet nie dostaje danych
+    _upload_usd(pg, tmp_path)
+    pg.goto(base_url + "/#/import/settings")
+    pg.evaluate("delete Navigator.prototype.share")
+    pg.wait_for_selector("text=Widżet na ekranie głównym", timeout=30000)
+    pg.locator(".btn", has_text="dla widżetu").click()
+    pg.wait_for_selector("textarea.widget-text", timeout=30000)
+    text = pg.input_value("textarea.widget-text")
+    assert text.startswith("XTBA1 ") and len(text) <= 500 and "*" in text
+    assert not pg.errors, pg.errors
+    ctx.close()

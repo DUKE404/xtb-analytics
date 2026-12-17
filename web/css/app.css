@@ -543,3 +543,7 @@ pre.json { margin: 0; padding: 12px; background: var(--panel); border-radius: 8p
   .menu, .login, .steps { max-width: 760px; }
   main .screen .feed { max-width: 860px; }
 }
+
+/* tekst składu dla widżetu Claude: do ręcznego skopiowania, gdy telefon nie udostępnia */
+.widget-text { width: 100%; margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+  background: var(--panel); color: var(--ink); font: 0.8125rem/1.4 ui-monospace, monospace; resize: vertical; }

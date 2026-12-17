@@ -465,3 +465,18 @@ tu zastosowania.
 - Świadomie pominięte: jasny motyw (aplikacja jest tylko ciemna; `color-scheme: dark` to deklaruje), kolory
   w `oklch` (obecna paleta jest sprawdzona pod kątem kontrastu i daltonizmu).
 
+
+### Widżet Claude na ekranie głównym (Android)
+- Widżet nie ma dostępu do konta ani sejfu (nie może przechowywać tokenu logowania), więc skład dostaje od użytkownika
+  jako krótki tekst (do 500 znaków): `XTBA1 PLN T=… K=… D=… FX=USD:3.64 TICKER*mnożnik[*waluta]@cena …`.
+  Tekst generuje serwer z bieżącej sesji analizy (`GET /api/session/<sid>/widget`, tylko po zalogowaniu);
+  użytkownik sam go udostępnia albo kopiuje. Do serwera nie trafia nic nowego - sesja i tak liczy na odszyfrowanych plikach.
+- Wartość w widżecie = K + Σ mnożnik × cena × kurs. K to część stała (gotówka w walucie bazowej, stała część wyniku CFD,
+  pozycje bez tickera Yahoo i najmniejsze pozycje, gdy tekst byłby za długi). W dniu składu wartość widżetu równa się
+  wartości w aplikacji (test). Gotówka w innej walucie to pozycja na kursie (np. `USDPLN=X`), więc zmienia się z kursem.
+- Ceny: publiczny `GET /api/quotes` (bez logowania, bez bazy) zwraca [ostatnia cena, poprzednie zamknięcie] z Yahoo Finance
+  (yfinance, jedno zapytanie na wszystkie tickery, pamięć 5 min). Przyjmuje do 60 tickerów, tylko znaki `A-Z a-z 0-9 . ^ = -`,
+  limit 120 zapytań na adres IP w 10 minut. Zwraca wyłącznie dane rynkowe.
+- „Zmiana dnia” to zmiana od zamknięcia poprzedniej sesji każdego instrumentu (w weekend: zmiana z piątku).
+- W trybie demo przycisk jest ukryty - zmyślone ceny demo nie pasowałyby do notowań na żywo.
+- Kolory widżetu dobrał kreator widżetów Claude (jasny róż / śliwka); zmiana koloru to prośba do Claude o zmianę widżetu.

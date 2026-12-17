@@ -1,0 +1,55 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "wartość portfela, dzisiejsza zmiana (kwota i %), wynik całkowity, wpłaty netto, pozycje ze zmianą dnia",
+  "asked": "none",
+  "theme": null,
+  "manner": null,
+  "build": "rates",
+  "ideas": [
+    {
+      "name": "Wartość i dzień",
+      "body": "count: duża wartość portfela, pod nią zmiana dnia, niżej pasek wynik a wpłaty",
+      "move": "digits",
+      "holds": "cyfry: wartość; kolor i znak: zmiana dnia; pasek: wpłaty i wynik",
+      "own": false,
+      "ground": "#F3EEE4 / #11181F, box #E6DDCB / #1F2B36, accent #8A5F0E / #DFB055",
+      "rows": "ticker, wartość, zmiana dnia w % po prawej",
+      "fit": 5,
+      "calm": false
+    },
+    {
+      "name": "Słupki pozycji",
+      "body": "list z nagłówkiem: wartość, pod nią słupki zmiany dnia per pozycja",
+      "move": "bars",
+      "holds": "słupek w górę lub w dół: zmiana dnia pozycji",
+      "own": false,
+      "ground": "#EEF2F6 / #121A22, box #DDE5EE / #1E2A35, accent #1F5FA8 / #7FB2F0",
+      "rows": "ticker i słupek ze znakiem",
+      "fit": 3,
+      "calm": false
+    },
+    {
+      "name": "Kafle portfela",
+      "body": "keys: kafle pozycji wielkością udziału, kolor wg zmiany dnia",
+      "move": "tiles",
+      "holds": "kafel: pozycja; odcień: zmiana dnia",
+      "own": false,
+      "ground": "#F2F1EC / #15171A, box #E3E1D8 / #23262B, accent #2E7D57 / #5CC48F",
+      "rows": "kafel z tickerem i %",
+      "fit": 3,
+      "calm": false
+    },
+    {
+      "name": "Sama liczba",
+      "body": "count: wartość i zmiana dnia, jedno pole z wynikiem",
+      "move": "digits",
+      "holds": "cyfry: wartość i wynik",
+      "own": false,
+      "ground": "#F5F3EF / #141619, box #E8E4DC / #22252A, accent #5A4FB0 / #A99CF2",
+      "rows": "brak",
+      "fit": 4,
+      "calm": true
+    }
+  ]
+}

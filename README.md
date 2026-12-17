@@ -88,6 +88,20 @@ potrwa dodatkowe kilkadziesiąt sekund.
 
 Od tej chwili aplikacja ma własną ikonę i otwiera się na pełnym ekranie, bez paska przeglądarki.
 
+### Widżet na ekranie głównym (Android, Claude)
+
+Widżet Claude „Portfel inwestycyjny” (kod w `android-widget/`) pokazuje wartość portfela, zmianę dnia,
+wynik i kafle pozycji ze zmianą dnia. Nie loguje się do konta i nie czyta sejfu:
+
+1. W aplikacji: **Więcej → Dane i ustawienia → Widżet na ekranie głównym → Wyślij skład do widżetu**
+   i wybierz widżet na liście udostępniania (albo skopiuj tekst i wklej go przyciskiem ze schowkiem w widżecie).
+2. Widżet co ok. 15 minut pobiera bieżące ceny z publicznego `GET /api/quotes?t=AAPL,CDR.WA,...` tej aplikacji
+   (wysyła same tickery Yahoo, bez ilości i kwot) i liczy wartość u siebie.
+3. Po zakupie lub sprzedaży wyślij skład ponownie. Zanim przyjdzie portfel, widżet pokazuje S&P 500, WIG20 i USD/PLN.
+
+Na darmowym Renderze pierwsze odświeżenie po uśpieniu serwera może się nie udać - widżet pokaże wtedy
+ostatnie ceny i spróbuje ponownie przy następnym odświeżeniu.
+
 ## Uruchomienie na własnym komputerze
 
 Potrzebny jest Python 3.11 lub nowszy ([python.org/downloads](https://www.python.org/downloads/); w Windows zaznacz

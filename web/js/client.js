@@ -518,6 +518,43 @@ function adminSection() {
   return box;
 }
 
+/** Widżet Claude na ekranie głównym Androida: skład portfela jako krótki tekst do udostępnienia albo wklejenia. */
+function widgetSection() {
+  const box = el("section", {}, el("h2", { class: "block-title" }, "Widżet na ekranie głównym"),
+    el("p", { class: "caption" }, "Widżet Claude „Portfel inwestycyjny” na Androidzie pokazuje wartość portfela, zmianę dnia, wynik i pozycje. "
+      + "Nie łączy się z Twoim kontem: dostaje od Ciebie skład jako krótki tekst (symbole, ilości, wpłaty netto) i sam pobiera bieżące ceny. "
+      + "Po zakupie lub sprzedaży wyślij skład ponownie."));
+  const status = el("div");
+  if (api.state.session?.is_demo) {
+    box.append(el("p", { class: "note" }, "Najpierw wgraj własny eksport z XTB - widżet nie pokazuje danych przykładowych."));
+    return box;
+  }
+  const send = el("button", { class: "btn", type: "button" }, navigator.share ? "Wyślij skład do widżetu" : "Kopiuj skład dla widżetu");
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    try {
+      const w = await api.get("widget");
+      const left = w.frozen ? ` ${w.frozen} najmniejszych pozycji widżet pokaże bez bieżących cen (limit długości tekstu).` : "";
+      let shared = false;
+      if (navigator.share) {
+        try { await navigator.share({ text: w.text }); shared = true; } catch (err) { if (err?.name === "AbortError") { send.disabled = false; return; } }
+      }
+      if (!shared) {
+        let copied = false;
+        try { await navigator.clipboard.writeText(w.text); copied = true; } catch { /* zostaje pole do ręcznego skopiowania */ }
+        const area = el("textarea", { class: "widget-text", readonly: "", rows: "4", "aria-label": "Skład portfela dla widżetu" });
+        area.value = w.text;
+        status.replaceChildren(el("p", { class: "note" }, (copied ? "Skopiowano. W widżecie dotknij przycisku ze schowkiem i wklej." : "Zaznacz i skopiuj tekst poniżej, potem wklej go w widżecie.") + left), area);
+      } else {
+        status.replaceChildren(el("p", { class: "note" }, "Wybierz widżet „Portfel inwestycyjny” na liście udostępniania." + left));
+      }
+    } catch (err) { status.replaceChildren(errorNote(err)); }
+    send.disabled = false;
+  });
+  box.append(el("div", { class: "btn-row" }, send), status);
+  return box;
+}
+
 export function settingsView(reloadAll, showLogin) {
   const cur = api.settings();
   const health = api.state.health;
@@ -541,6 +578,7 @@ export function settingsView(reloadAll, showLogin) {
       el("li", {}, "Aplikacja jest wyłącznie analityczna. Nie łączy się z kontem XTB i nie daje rekomendacji inwestycyjnych."),
       el("li", {}, "Eksporty z XTB są zaszyfrowane w sejfie Twojego konta kluczem, który zna tylko Twój telefon. Odszyfrowane trafiają na serwer wyłącznie na czas obliczeń i tylko do pamięci."),
       el("li", {}, `Wersja ${health.version}. Dział AI: ${health.ai_enabled ? "włączony" : "wyłączony (brak klucza API na serwerze)"}.`))));
+  root.append(widgetSection());
   root.append(el("div", {}, install, about));
 
   const forget = el("button", { class: "btn danger", type: "button" }, "Usuń wgrane eksporty i ustawienia");

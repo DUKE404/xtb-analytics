@@ -19,8 +19,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 import traceback
+from collections import deque
 
 import pandas as pd
 from flask import Flask, Response, g, request, send_from_directory
@@ -32,9 +34,10 @@ from server.accounts import Accounts, AuthError
 from server.db import Database, clean_url, describe_problem, env
 from server.blocks import jsonable
 from data.loader import BASE_CHOICES, SINCE_PRESETS
-from server.context import BENCH_CHOICES, DEFAULT_BENCH, DEFAULT_RF, build_context
+from server.context import BENCH_CHOICES, DEFAULT_BENCH, DEFAULT_RF, build_context, make_provider
 from server.screens import SCREENS, Params, nav_config
 from server.sessions import SessionStore
+from server.widget import widget_text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(ROOT, "web")
@@ -60,7 +63,10 @@ class ApiError(Exception):
         self.message, self.status, self.code = message, status, code
 
 
-PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/params", "/api/auth/login", "/api/auth/register"}
+PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/params", "/api/auth/login", "/api/auth/register", "/api/quotes"}
+NO_DB_API = {"/api/health", "/api/quotes"}              # działają także bez bazy kont
+TICKER = re.compile(r"^[A-Za-z0-9.^=-]{1,24}$")
+QUOTES_MAX, QUOTES_PER_IP, QUOTES_WINDOW = 60, 120, 600   # tickerów w zapytaniu; zapytań z adresu IP w 10 min
 
 # Polityka treści: tylko własne skrypty i połączenia; style inline potrzebne do kolorów wykresów (atrybut style).
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -175,7 +181,7 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
     @app.before_request
     def _auth():
         g.user = None
-        if users is None and request.path.startswith("/api/") and request.path != "/api/health":
+        if users is None and request.path.startswith("/api/") and request.path not in NO_DB_API:
             return ok({"error": db_error, "code": "db_unavailable"}, 503)
         if not request.path.startswith("/api/") or request.path in PUBLIC_API:
             return None
@@ -402,6 +408,35 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
         body = request.get_json(silent=True) or {}
         p = Params({**dict(request.args), **{k: v for k, v in body.items() if k in ("rf", "bench")}})
         return ctx.memo(("ai_payload", round(p.rf, 4), p.bench), lambda: builder.build(ctx, p.rf, p.bench)), body
+
+    @app.get("/api/session/<sid>/widget")
+    def widget_view(sid):
+        """Tekst składu portfela dla widżetu na ekranie głównym (użytkownik sam go udostępnia albo wkleja)."""
+        return ok(widget_text(get_ctx(sid)))
+
+    quote_hits: dict[str, deque] = {}
+
+    @app.get("/api/quotes")
+    def quotes_api():
+        """Publiczne notowania dla widżetu: same tickery Yahoo, bez danych portfela.
+
+        Odpowiedź: {"q": {ticker: [cena, zamknięcie poprzedniej sesji]}, "at": czas}. Ceny w walucie notowania.
+        """
+        tickers = list(dict.fromkeys(t for t in request.args.get("t", "").split(",") if t))
+        if not tickers or len(tickers) > QUOTES_MAX or not all(TICKER.match(t) for t in tickers):
+            raise ApiError(f"Podaj od 1 do {QUOTES_MAX} tickerów oddzielonych przecinkami.", 400, "bad_request")
+        now = time.time()
+        hits = quote_hits.setdefault(client_ip(), deque())
+        while hits and now - hits[0] > QUOTES_WINDOW:
+            hits.popleft()
+        if len(hits) >= QUOTES_PER_IP:
+            raise ApiError("Za dużo zapytań o notowania. Spróbuj za kilka minut.", 429, "rate_limited")
+        hits.append(now)
+        if len(quote_hits) > 5000:                       # stare adresy nie zostają w pamięci na zawsze
+            for ip in [ip for ip, h in quote_hits.items() if not h or now - h[-1] > QUOTES_WINDOW]:
+                quote_hits.pop(ip, None)
+        provider = provider_factory(False) if provider_factory else make_provider(False)
+        return ok({"q": provider.quotes(tickers), "at": pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")})
 
     @app.get("/api/session/<sid>/ai/payload")
     def ai_payload_view(sid):

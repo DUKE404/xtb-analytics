@@ -181,6 +181,16 @@ class SyntheticMarketData:
         df = self.market.asset(row["symbol"], row.get("country"))
         return df.loc[pd.Timestamp(start):pd.Timestamp(end)]
 
+    def quotes(self, tickers: list[str]) -> dict[str, list[float]]:
+        """Notowania demo dla widżetu: stałe, zmyślone ceny (cena, poprzednie zamknięcie) dla każdego tickera."""
+        import zlib
+        out = {}
+        for t in tickers:
+            seed = zlib.crc32(t.encode())
+            price = round(10 + seed % 90000 / 100, 2)
+            out[t] = [price, round(price / (1 + ((seed >> 8) % 401 - 200) / 10000), 2)]
+        return out
+
     def fx_rates(self, currency: str, start, end) -> pd.Series:
         cur = currency.upper()
         fx = self.market.fx

@@ -1,0 +1,23 @@
+{"harness": "2.0", "platform": "android", 
+  "name": "Portfel inwestycyjny",
+  "prompt": "Widżet z podsumowaniem portfela z aplikacji XTB Analytics: wartość portfela, zmiana dnia, wynik i pozycje.",
+  "look": {
+    "level": 3,
+    "style": "Kafle portfela",
+    "move": "tiles",
+    "idea": "Ile wart portfel, jak dziś poszło, które pozycje",
+    "hero": "Wartość portfela w walucie bazowej, pod nią zmiana dnia",
+    "archetype": "tiles",
+    "palette": "light pink: różowe tło, ciemna śliwka jako akcent",
+    "type": "default, hero bold, kafle 13"
+  },
+  "hosts": ["xtb-analytics.onrender.com", "finance.yahoo.com"],
+  "connector": null,
+  "updates": [{ "kind": "poll", "origin": "inferred", "minutes": 15 }, { "kind": "clock", "origin": "inferred", "every": 15 }],
+  "input": {
+    "action": "set",
+    "hint": "Wklej tekst portfela z aplikacji",
+    "sample": "XTBA1 PLN T=2026-12-17 K=4210 D=61200 FX=EUR:4.25,USD:3.64 CSPX.L*9.5*USD@690.2 VWCE.DE*21*EUR@141.3 NVDA*14*USD@182.4 CDR.WA*20@260.5 MSFT*3*USD@488.6 PKN.WA*40@71.2 AAPL*5*USD@250.1 ^GSPC*0.2*USD@6810",
+    "share": true
+  }
+}

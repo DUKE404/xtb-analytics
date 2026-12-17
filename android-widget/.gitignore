@@ -1,0 +1,8 @@
+*.png
+index.html
+preview.json
+review.json
+start.js
+.new
+.rounds.json
+kept/
