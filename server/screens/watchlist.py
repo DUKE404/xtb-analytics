@@ -79,7 +79,10 @@ def _when(q: dict) -> str:
         except (TypeError, ValueError):
             ts = None
     if sess in SESSION_PL:
-        return SESSION_PL[sess] + (f" {ts:%H:%M}" if ts is not None else "")
+        if ts is None:
+            return SESSION_PL[sess]
+        today = pd.Timestamp.now(tz="Europe/Warsaw").normalize()
+        return SESSION_PL[sess] + (f" {ts:%H:%M}" if ts.normalize() == today else f" {ts:%d.%m %H:%M}")
     day = ts.normalize().tz_localize(None) if ts is not None else (pd.Timestamp(q["date"]) if q.get("date") else None)
     if day is None:
         return "zamknięcie"

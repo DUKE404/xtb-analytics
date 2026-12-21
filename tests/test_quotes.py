@@ -150,4 +150,6 @@ def test_when_label_for_markets_outside_us():
     today = pd.Timestamp.now(tz="Europe/Warsaw").strftime("%Y-%m-%d")
     assert _when({"session": None, "time": None, "date": today}) == "dziś"
     assert _when({"session": None, "time": None, "date": "2026-12-17"}) == "zamknięcie 17.12"
-    assert _when({"session": "pre", "time": "2026-12-18T13:40:00Z"}) == "przed sesją 14:40"
+    assert _when({"session": "pre", "time": "2026-12-18T13:40:00Z"}) == "przed sesją 18.12 14:40"   # nie dziś: z datą
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    assert _when({"session": "post", "time": now.strftime("%Y-%m-%dT%H:%M:%SZ")}) == f"po sesji {now.tz_convert('Europe/Warsaw'):%H:%M}"

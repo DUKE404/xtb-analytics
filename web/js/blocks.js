@@ -265,10 +265,14 @@ const SESSION_PL = { pre: "Przed sesją w USA", post: "Po sesji w USA", regular:
 const SINCE_PL = { pre: "od wczorajszego zamknięcia", post: "od poprzedniego zamknięcia, z handlem po sesji",
   regular: "od poprzedniego zamknięcia" };
 
+/** Godzina notowania; gdy nie jest z dzisiaj - z datą („19.12, 01:55”), żeby piątkowe ceny nie udawały dzisiejszych. */
 function clock(iso) {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}, ${time}`;
 }
 
 /** Karta dociągana po narysowaniu ekranu (np. wartość portfela teraz, z handlem przed sesją w USA).
