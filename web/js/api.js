@@ -245,6 +245,8 @@ export async function createSession({ mode: forced = null, persist = true } = {}
   if (mode === "demo") form.append("demo", "1");
   const ov = overridesFor(mode);
   if (ov.length) form.append("overrides", JSON.stringify(ov));
+  const manual = mode === "upload" ? prefs.get("manual", []) : [];
+  if (manual.length) form.append("manual", JSON.stringify(manual));
   form.append("base", prefs.get("base", "PLN"));
   const view = prefs.get("view", {});
   if (view.exclude_cfd) form.append("exclude_cfd", "1");
@@ -326,10 +328,17 @@ export async function saveMapping(rows) {
   return adopt(await request(`/api/session/${state.session.sid}/mapping`, { method: "PUT", json: { mapping: rows }, timeout: 180000 }));
 }
 
+/** Pozycje dodane ręcznie: najpierw przeliczenie na serwerze (sprawdza dane), potem zapis w sejfie. */
+export async function saveManual(rows) {
+  const out = adopt(await request(`/api/session/${state.session.sid}/manual`, { method: "PUT", json: { positions: rows }, timeout: 180000 }));
+  prefs.set("manual", out.manual || rows);
+  return out;
+}
+
 /** Usuwa wgrane eksporty i ustawienia z sejfu konta (konto zostaje). */
 export async function forgetDevice() {
   await files.clear();
-  ["mode", "demo:chosen", "overrides:demo", "overrides:upload", "settings", "base", "accounts:off", "view"].forEach((k) => prefs.remove(k));
+  ["mode", "demo:chosen", "overrides:demo", "overrides:upload", "settings", "base", "accounts:off", "view", "manual"].forEach((k) => prefs.remove(k));
   await prefs.flush();
   state.mode = "demo";
   state.settings = null;

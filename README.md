@@ -178,6 +178,24 @@ Raport z xStation pokazuje stan z chwili eksportu. Aplikacja bierze z niego **sk
 je **bieżącymi cenami i kursami na dzisiejszy dzień**. Na pasku u góry widać wtedy „wycena 12.11 · skład z 11.11”.
 Transakcji, wpłat i dywidend po dacie raportu aplikacja nie zna - po każdej zmianie w portfelu wgraj nowy eksport.
 
+### Pozycje dodane ręcznie
+
+W dziale **Pozycje → Dodane ręcznie** dodasz akcje i ETF-y, których nie ma w eksporcie z xStation, np. z innego
+konta maklerskiego albo kupione po dacie eksportu. Podajesz giełdę (waluta ustawia się sama), symbol (AAPL, CDR,
+VWCE), opcjonalnie nazwę, rodzaj (akcja / ETF), liczbę sztuk, cenę zakupu za sztukę i datę zakupu. Dotknięcie
+pozycji na liście pozwala ją zmienić albo usunąć.
+
+- Pozycja liczy się jak **dopłata w dniu zakupu**: koszt zakupu wchodzi do wpłat netto, gotówka się nie zmienia.
+  Dzięki temu stopa zwrotu portfela się nie przekłamuje, a pozycja jest w wycenie, wynikach, ryzyku, symulacjach,
+  liście pozycji, karcie „Wartość teraz” i widżecie.
+- Wartość liczę z notowań; wpisana cena służy do wpłaty i wyniku od zakupu. Gdy cena mocno odbiega od notowań
+  z dnia zakupu (literówka, pensy zamiast funtów), aplikacja pokaże ostrzeżenie.
+- Każda waluta to osobny rachunek **„Ręczne USD”**, **„Ręczne PLN”**… w widoku portfela (przycisk z walutą u góry) -
+  można go wyłączyć jak rachunek XTB. Ten sam symbol co w XTB sumuje się w jednym wierszu listy.
+- Sprzedaż: zmniejsz liczbę sztuk albo usuń pozycję. Gdy pozycja trafi do nowego eksportu z XTB, usuń ją stąd,
+  żeby nie liczyła się podwójnie. Podatki (PIT-38) liczą tylko transakcje z XTB.
+- Pozycje są w zaszyfrowanym sejfie konta, razem z eksportem. W trybie danych przykładowych ich nie ma.
+
 ### Wartość teraz, także przed sesją i po sesji w USA
 
 Na Przeglądzie, pod pierwszym zdaniem, jest karta **Wartość teraz**: skład z raportu wyceniony bieżącymi notowaniami

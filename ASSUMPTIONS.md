@@ -501,3 +501,22 @@ tu zastosowania.
 - Poza zakresem: handel poza sesją dla CFD na indeksy USA (XTB notuje je prawie całą dobę, ale Yahoo podaje indeks
   tylko w sesji) - można by je wyceniać kontraktami terminowymi (np. ES=F), ale to inna cena niż w XTB.
 
+### Pozycje dodane ręcznie
+- Każda waluta = wirtualny rachunek „Ręczne XXX” w formacie sparsowanego eksportu (data/manual.py): otwarta pozycja
+  BUY + wpłata równa kosztowi + zakup akcji, wszystko w dniu zakupu (12:00). Kwoty w walucie giełdy, bo rachunek ma
+  walutę instrumentu - bez przeliczeń przy zapisie. Silnik (wycena, wyniki, ryzyko, widżet) się nie zmienia.
+- Wpłata zamiast zakupu z gotówki XTB: pieniądze na pozycję spoza eksportu przyszły spoza portfela; gdyby zabrać
+  je z gotówki XTB, gotówka zeszłaby poniżej zera, a TWR by się przekłamał. Zakup w XTB po dacie eksportu = wgraj
+  nowy eksport (i usuń pozycję ręczną).
+- Rachunek ręczny nie ma własnej daty raportu (as_of = None): skład z XTB zostaje „z dnia eksportu”, a wycena prawdziwych
+  danych i tak idzie do dziś, więc zakupy po dacie eksportu też się liczą.
+- Ręczna cena nie steruje skalą notowań (core/portfolio.py, MANUAL_COMMENT): pozycja z XTB z ceną w innej skali
+  jest kotwiczona do cen transakcji (split, pensy), ale literówka użytkownika zmieniałaby wartość - dlatego ręczna
+  pozycja zawsze idzie za notowaniami, a rozbieżność >25% od notowań z dnia zakupu daje ostrzeżenie.
+- Dane: ustawienie `manual` w sejfie (szyfrowane w telefonie, jak poprawki tickerów); na serwer trafia z plikami
+  przy tworzeniu sesji (`POST /api/session`, pole `manual`) i przy edycji (`PUT /api/session/<sid>/manual` - najpierw
+  przeliczenie i walidacja na serwerze, potem zapis w sejfie). W demo pomijane.
+- Walidacja: giełda z listy (`exchanges()` w /api/health), symbol [A-Z0-9-]{1,12} (końcówka „.US” itp. jest
+  ucinana), ilość i cena > 0 (przecinek dozwolony), data 1990…dziś, do 100 pozycji. Nowa waluta = nowy rachunek
+  od razu wliczony; rachunek odznaczony wcześniej zostaje odznaczony po edycji.
+

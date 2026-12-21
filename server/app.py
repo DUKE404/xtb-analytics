@@ -28,6 +28,7 @@ import pandas as pd
 from flask import Flask, Response, g, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
+from data.manual import exchanges as manual_exchanges
 from data.xtb_parser import XTBFormatError
 from server import blocks as B
 from server.accounts import Accounts, AuthError
@@ -139,14 +140,15 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
             "first_date": (ctx.pf_full or pf).dates[0], "until": ctx.until, "last_date": (ctx.pf_full or pf).dates[-1],
             "since_choices": [{"value": "", "label": "Od początku"}] + [
                 {"value": k, "label": v} for k, v in SINCE_PRESETS.items()],
+            "manual": ctx.manual,
         }
 
     def make_ctx(files, overrides, base="PLN", accounts=None, parsed=None, exclude=None, exclude_cfd=False, since="",
-                 until=""):
+                 until="", manual=None):
         provider = provider_factory(files is None) if provider_factory else None
         try:
             return build_context(files, overrides, provider, base=base, accounts=accounts, parsed=parsed, exclude=exclude,
-                                 exclude_cfd=exclude_cfd, since=since, until=until)
+                                 exclude_cfd=exclude_cfd, since=since, until=until, manual=manual)
         except XTBFormatError as exc:
             raise ApiError(str(exc), 422, "bad_format") from exc
         except ValueError as exc:
@@ -218,7 +220,8 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
                                 "setup_code_set": bool(users.setup_code) if users is not None else False},
                    "nav": nav_config(ai_enabled()),
                    "settings": {"rf": DEFAULT_RF, "bench": DEFAULT_BENCH, "bench_choices": [
-                       {"value": k, "label": _bench_label(k)} for k in BENCH_CHOICES]}})
+                       {"value": k, "label": _bench_label(k)} for k in BENCH_CHOICES],
+                       "exchanges": manual_exchanges()}})
 
     # ------------------------------------------------------------------ konta
     def body() -> dict:
@@ -335,7 +338,7 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
                 raise ApiError("Nie wybrano pliku. Wgraj eksport z xStation 5 (.xlsx lub .csv).", 400, "no_file")
         ctx = make_ctx(files, overrides, _base(request.form.get("base")), exclude=_accounts(request.form.get("exclude")),
                        exclude_cfd=request.form.get("exclude_cfd") in ("1", "true"), since=_since(request.form.get("since")),
-                       until=_date(request.form.get("until")))
+                       until=_date(request.form.get("until")), manual=_json_list(request.form.get("manual")))
         sid = sessions.put(ctx, owner=g.user["id"])
         return ok(session_meta(sid, ctx), 201)
 
@@ -357,7 +360,26 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
         overrides = pd.DataFrame(rows) if rows else None
         ctx = make_ctx(None if old.is_demo else old.files, overrides, old.base,
                        [a["id"] for a in old.accounts if a["selected"]], old.parsed,
-                       exclude_cfd=old.exclude_cfd, since=old.since, until=old.until)
+                       exclude_cfd=old.exclude_cfd, since=old.since, until=old.until, manual=old.manual)
+        sessions.put(ctx, sid, owner=g.user["id"])
+        return ok(session_meta(sid, ctx))
+
+    @app.put("/api/session/<sid>/manual")
+    def update_manual(sid):
+        """Pozycje dodane ręcznie -> przeliczenie portfela w tej samej sesji. Nowa waluta = nowy rachunek „Ręczne XXX”,
+        od razu wliczany; rachunek odznaczony wcześniej zostaje odznaczony."""
+        old = get_ctx(sid)
+        if old.is_demo:
+            raise ApiError("Pozycje dodane ręcznie działają z Twoim eksportem z xStation - wgraj go w „Import”.", 400, "demo")
+        body = request.get_json(silent=True) or {}
+        rows = body.get("positions")
+        if rows is not None and not isinstance(rows, list):
+            raise ApiError("Zły format pozycji.", 400, "bad_request")
+        known = {a["id"] for a in old.accounts}
+        keep = [a["id"] for a in old.accounts if a["selected"]]
+        ctx = make_ctx(old.files, old.overrides, old.base, None, old.parsed, exclude_cfd=old.exclude_cfd,
+                       since=old.since, until=old.until, manual=rows or [],
+                       exclude=[a for a in known if a not in keep])
         sessions.put(ctx, sid, owner=g.user["id"])
         return ok(session_meta(sid, ctx))
 
@@ -376,7 +398,7 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
             accounts = [a["id"] for a in old.accounts if a["selected"]]
         exclude_cfd = bool(body["exclude_cfd"]) if "exclude_cfd" in body else old.exclude_cfd
         since = _since(body["since"]) if "since" in body else old.since
-        ctx = make_ctx(None if old.is_demo else old.files, old.overrides, base, accounts, old.parsed,
+        ctx = make_ctx(None if old.is_demo else old.files, old.overrides, base, accounts, old.parsed, manual=old.manual,
                        exclude_cfd=exclude_cfd, since=since, until=_date(body["until"]) if "until" in body else old.until)
         sessions.put(ctx, sid, owner=g.user["id"])
         return ok(session_meta(sid, ctx))
@@ -555,6 +577,17 @@ def _accounts(raw: str | None) -> list[str] | None:
     except json.JSONDecodeError:
         return None
     return [str(a) for a in rows] if isinstance(rows, list) and rows else None
+
+
+def _json_list(raw: str | None) -> list | None:
+    """Lista z pola formularza (JSON). Zły format = brak listy; treść sprawdza data/manual.py."""
+    if not raw:
+        return None
+    try:
+        rows = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return rows if isinstance(rows, list) else None
 
 
 def _overrides(raw: str | None) -> pd.DataFrame | None:

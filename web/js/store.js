@@ -6,7 +6,7 @@ import { PREFS_KEY, deleteItem, fetchItems, keyring, newFileKey, open, putItem }
 
 const PREFIX = "xtba:";
 // ustawienia zapisywane w sejfie konta (reszta, np. token, dotyczy tylko tego urządzenia)
-const SYNCED = ["mode", "demo:chosen", "overrides:demo", "overrides:upload", "settings", "base", "accounts:off", "view"];
+const SYNCED = ["mode", "demo:chosen", "overrides:demo", "overrides:upload", "settings", "base", "accounts:off", "view", "manual"];
 
 let remote = null;          // funkcja request(path, opts) z api.js
 let pushTimer = null;

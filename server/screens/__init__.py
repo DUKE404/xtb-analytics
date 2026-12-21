@@ -85,7 +85,8 @@ NAV = [
     {"id": "overview", "label": "Przegląd", "icon": "home", "screens": [{"id": "overview", "label": "Przegląd"}]},
     {"id": "companies", "label": "Pozycje", "icon": "companies", "screens": [
         {"id": "companies-list", "label": "Lista", "noperiod": True},
-        {"id": "companies", "label": "Wycena spółek", "noperiod": True}]},
+        {"id": "companies", "label": "Wycena spółek", "noperiod": True},
+        {"id": "manual", "label": "Dodane ręcznie", "noperiod": True}]},
     {"id": "perf", "label": "Wyniki", "icon": "chart", "screens": [
         {"id": "perf-summary", "label": "Statystyki"}, {"id": "perf-benchmarks", "label": "Benchmarki"},
         {"id": "perf-periods", "label": "Miesiące"}, {"id": "perf-attribution", "label": "Atrybucja"}]},
@@ -119,7 +120,7 @@ MORE = [
      "screens": [{"id": "import", "label": "Import", "noperiod": True}, {"id": "mapping", "label": "Tickery", "noperiod": True},
                  {"id": "data", "label": "Wczytane dane"}, {"id": "settings", "label": "Ustawienia", "noperiod": True}]},
 ]
-CLIENT_SCREENS = {"import", "mapping", "settings", "ai"}   # rysowane w całości po stronie telefonu (web/js/client.js)
+CLIENT_SCREENS = {"import", "mapping", "settings", "ai", "manual"}   # rysowane w całości po stronie telefonu (web/js/client.js)
 
 
 def nav_config(ai_enabled: bool = False) -> dict:

@@ -106,10 +106,10 @@ def check_blocks(blocks, counts):
 def test_health_and_nav(client):
     h = client.get("/api/health").get_json()
     assert h["ok"] and h["auth_required"] is True
-    listed = [s["id"] for tab in h["nav"]["tabs"] for s in tab["screens"]]
-    assert set(listed) <= set(SCREENS), "nawigacja wskazuje na nieistniejący ekran"
-    assert len(h["nav"]["tabs"]) <= 4            # + "Więcej" = maks. 5 pozycji na dolnym pasku
     from server.screens import CLIENT_SCREENS
+    listed = [s["id"] for tab in h["nav"]["tabs"] for s in tab["screens"]]
+    assert set(listed) <= set(SCREENS) | CLIENT_SCREENS, "nawigacja wskazuje na nieistniejący ekran"
+    assert len(h["nav"]["tabs"]) <= 4            # + "Więcej" = maks. 5 pozycji na dolnym pasku
     more = [s["id"] for m in h["nav"]["more"] for s in m["screens"]]
     assert set(more) <= set(SCREENS) | CLIENT_SCREENS
     assert {c["value"] for c in h["settings"]["bench_choices"]} == {"MSCIW", "SP500", "NDX"}

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 EXTERNAL_FLOW_KINDS = ("DEPOSIT", "WITHDRAWAL", "TRANSFER")   # "INTERNAL" (przelew między własnymi rachunkami) nie jest przepływem
+MANUAL_COMMENT = "Pozycja dodana ręcznie"         # komentarz pozycji z data/manual.py
 STOCK_LEVEL_TOLERANCE = float(np.log(1.25))    # akcje: notowania do 25% od ceny transakcji uznajemy za tę samą skalę
 CFD_LEVEL_TOLERANCE = 0.02                      # CFD: 2% - przy dźwigni różnica poziomów to duży fałszywy wynik
 CASH_BUCKET = "_GOTÓWKA"      # wynik bez przypisanego instrumentu (odsetki, opłaty ogólne)
@@ -131,7 +132,7 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
              przeliczana po bieżącym kursie; zmiana jej wartości z tytułu kursu trafia do wyniku (koszyk gotówki).
     """
     warnings: list[str] = []
-    pos_cols = ["symbol", "type", "volume", "open_time", "open_price", "close_time", "end_price", "gross", "ccy"]
+    pos_cols = ["symbol", "type", "volume", "open_time", "open_price", "close_time", "end_price", "gross", "ccy", "manual"]
     c = closed.copy()
     c["end_price"] = pd.to_numeric(c["close_price"], errors="coerce") if "close_price" in c.columns else np.nan
     o = open_.copy()
@@ -140,6 +141,8 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
     for d in (c, o):
         d["gross"] = pd.to_numeric(d["gross_pl"], errors="coerce") if "gross_pl" in d.columns else np.nan
         d["ccy"] = d["currency"].astype(str) if "currency" in d.columns else account_currency
+        # pozycje dodane ręcznie (data/manual.py): cenę wpisał użytkownik, więc nie steruje skalą notowań
+        d["manual"] = d["comment"].astype(str).eq(MANUAL_COMMENT) if "comment" in d.columns else False
     pos = pd.concat([c[pos_cols], o[pos_cols]], ignore_index=True) if len(c) or len(o) else \
         pd.DataFrame(columns=pos_cols)
 
@@ -271,6 +274,8 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
         move = (p.end_price - p.open_price) if p.end_price == p.end_price else 0.0
         direct = bool(is_cfd[j] and p.gross == p.gross and abs(p.gross) >= 1.0 and p.open_price > 0
                       and abs(move) > 1e-9 * p.open_price and p.gross * sgn * move > 0)
+        if bool(p.manual) and p.symbol not in no_price and not direct:
+            r0 = r1 = 1.0                            # ręczna pozycja idzie za notowaniami, a nie za wpisaną ceną
         if direct or p.symbol in no_price or max(abs(np.log(r0)), abs(np.log(r1))) > tol:
             span = anchor - i0
             # po dniu raportu współczynnik skali zostaje stały - dalej liczy się już tylko ruch notowań

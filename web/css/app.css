@@ -446,6 +446,14 @@ details.section + details.section { border-top: 1px solid var(--line); }
 /* bloki w sekcji nie są kartami w karcie */
 .section-body > .blk { padding: 0; background: none; border: 0; border-radius: 0; }
 
+/* pozycje dodane ręcznie */
+.manual-list .map-row { text-align: left; }
+.field-hint { font-size: 0.75rem; color: var(--ink-3); }
+.manual-form input[name=ticker] { text-transform: uppercase; }
+.manual-form input[name=ticker]:placeholder-shown { text-transform: none; }
+.manual-form .field:user-invalid { border-color: var(--neg); }
+.manual-form .btn-row { margin-top: 4px; }
+
 /* karta „Wartość teraz” (blok live) */
 .blk-live { padding: 14px var(--card-pad) 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .blk-live.is-loading .live-value { color: var(--ink-3); }

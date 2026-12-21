@@ -393,6 +393,126 @@ export function mappingView(reloadAll) {
   return root;
 }
 
+// --------------------------------------------------------------------------- pozycje dodane ręcznie
+
+const KINDS = [["STOCK", "Akcja"], ["ETF", "ETF"]];
+
+function newId() {
+  const a = new Uint8Array(6);
+  crypto.getRandomValues(a);
+  return "m" + [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Liczba sztuk bez zbędnych zer: 2,5 · 10 · 0,1234. */
+function qtyText(q) {
+  return new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 6 }).format(Number(q));
+}
+
+function plDate(iso) {
+  return iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : "";
+}
+
+/** Formularz pozycji w arkuszu (natywny <form>: etykiety, wymagane pola, klawiatura liczbowa). */
+function manualSheet(row, reloadAll) {
+  const exchanges = api.state.health?.settings?.exchanges || [{ value: "US", label: "USA (NYSE, Nasdaq)", currency: "USD" }];
+  const editing = !!row;
+  const cur = { exchange: "US", ticker: "", name: "", kind: "STOCK", qty: "", price: "", date: new Date().toISOString().slice(0, 10), ...(row || {}) };
+  openSheet(editing ? `${cur.ticker} - edycja` : "Dodaj pozycję", (close) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const select = (name, options, value) => el("select", { class: "field", name, required: "" },
+      options.map(([v, l]) => el("option", { value: v, selected: v === value ? "" : null }, l)));
+    const ex = select("exchange", exchanges.map((e) => [e.value, `${e.label} · ${e.currency}`]), cur.exchange);
+    const tk = el("input", { class: "field", name: "ticker", required: "", value: cur.ticker, autocapitalize: "characters",
+      autocomplete: "off", spellcheck: "false", maxlength: "12", pattern: "[A-Za-z0-9\\-]{1,12}", placeholder: "np. AAPL, CDR, VWCE" });
+    const nm = el("input", { class: "field", name: "name", value: cur.name, maxlength: "60", autocomplete: "off", placeholder: "opcjonalnie" });
+    const kind = select("kind", KINDS, cur.kind);
+    const qty = el("input", { class: "field", name: "qty", required: "", inputmode: "decimal", autocomplete: "off",
+      value: cur.qty === "" ? "" : String(cur.qty).replace(".", ","), pattern: "[0-9]+([.,][0-9]+)?", placeholder: "np. 10" });
+    const price = el("input", { class: "field", name: "price", required: "", inputmode: "decimal", autocomplete: "off",
+      value: cur.price === "" ? "" : String(cur.price).replace(".", ","), pattern: "[0-9]+([.,][0-9]+)?", placeholder: "np. 189,50" });
+    const date = el("input", { class: "field", name: "date", type: "date", required: "", max: today, min: "1990-01-01", value: cur.date });
+    const priceLabel = el("span", {});
+    const setCurrency = () => { priceLabel.textContent = `Cena zakupu za sztukę (${(exchanges.find((e) => e.value === ex.value) || {}).currency || ""})`; };
+    ex.addEventListener("change", setCurrency);
+    setCurrency();
+    const label = (text, input, hint) => el("label", { class: "login-field" }, typeof text === "string" ? el("span", {}, text) : text, input,
+      hint ? el("small", { class: "field-hint" }, hint) : null);
+    const msg = el("div", { "aria-live": "polite" });
+    const ok = el("button", { class: "btn", type: "submit" }, editing ? "Zapisz i przelicz" : "Dodaj i przelicz");
+    const cancel = el("button", { class: "btn quiet", type: "button" }, "Anuluj");
+    cancel.addEventListener("click", close);
+    const buttons = el("div", { class: "btn-row" }, ok, cancel);
+    const all = () => prefs.get("manual", []);
+    const store = async (rows, btn) => {
+      msg.replaceChildren(el("p", { class: "note" }, el("span", { class: "pulse" }), "Przeliczam portfel…"));
+      btn.disabled = true;
+      try {
+        await api.saveManual(rows);
+        close();
+        reloadAll();
+      } catch (err) {
+        msg.replaceChildren(errorNote(err));
+        btn.disabled = false;
+      }
+    };
+    if (editing) {
+      const del = el("button", { class: "btn danger", type: "button" }, "Usuń pozycję");
+      del.addEventListener("click", () => store(all().filter((r) => r.id !== cur.id), del));
+      buttons.append(del);
+    }
+    const form = el("form", { class: "controls manual-form", novalidate: null },
+      label("Giełda", ex), label("Symbol", tk, "Jak na giełdzie, bez końcówki: AAPL, a nie AAPL.US."), label("Nazwa", nm),
+      label("Rodzaj", kind), label("Liczba sztuk", qty), label(priceLabel, price), label("Data zakupu", date), msg, buttons);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!form.reportValidity()) return;
+      const next = { id: cur.id || newId(), exchange: ex.value, ticker: tk.value.trim().toUpperCase(), name: nm.value.trim(),
+        kind: kind.value, qty: qty.value.replace(",", "."), price: price.value.replace(",", "."), date: date.value };
+      const rows = editing ? all().map((r) => (r.id === cur.id ? next : r)) : [...all(), next];
+      store(rows, ok);
+    });
+    return form;
+  });
+}
+
+/** Dział Pozycje → Dodane ręcznie: akcje i ETF-y spoza eksportu XTB. */
+export function manualView(reloadAll, goImport) {
+  const s = api.state.session;
+  const root = el("div", { class: "screen" });
+  root.append(el("section", { class: "statement" },
+    el("p", {}, "Akcje i ETF-y spoza eksportu XTB."),
+    el("p", { class: "sub" }, "Np. z innego konta maklerskiego albo kupione po dacie eksportu. Pozycja liczy się jak dopłata " +
+      "w dniu zakupu: jej koszt trafia do wpłat netto, a wartość - do portfela, wyników, ryzyka i widżetu.")));
+  if (s.is_demo) {
+    const go = el("button", { class: "btn", type: "button" }, "Wgraj swój eksport");
+    go.addEventListener("click", goImport);
+    root.append(el("p", { class: "note" }, "Oglądasz dane przykładowe. Pozycje dodaje się do własnego portfela - najpierw wgraj eksport z xStation 5."), go);
+    return root;
+  }
+  const rows = s.manual || [];
+  if (rows.length) {
+    const list = el("ul", { class: "ledger manual-list" });
+    for (const row of rows) {
+      const btn = el("button", { class: "map-row", type: "button", "aria-label": `${row.ticker}: edytuj` },
+        el("span", { class: "sym" }, `${row.ticker}.${row.exchange}`),
+        el("span", { class: "tk" }, `${qtyText(row.qty)} szt. × ${fmt(row.price, "num", 2)} ${row.currency}`),
+        el("span", { class: "nm" }, `${row.name ? row.name + " · " : ""}${row.kind === "ETF" ? "ETF" : "akcja"} · kupione ${plDate(row.date)}`));
+      btn.addEventListener("click", () => manualSheet(row, reloadAll));
+      list.append(el("li", {}, btn));
+    }
+    root.append(el("section", { class: "blk blk-metrics" }, el("h2", { class: "block-title" }, `Dodane ręcznie (${rows.length})`), list));
+  } else {
+    root.append(el("p", { class: "note" }, "Nie masz jeszcze pozycji dodanych ręcznie."));
+  }
+  const add = el("button", { class: "btn", type: "button" }, "Dodaj pozycję");
+  add.addEventListener("click", () => manualSheet(null, reloadAll));
+  root.append(add, el("p", { class: "caption" },
+    "Sprzedaż: zmniejsz liczbę sztuk albo usuń pozycję. Jeśli pozycja trafi do nowego eksportu z XTB, usuń ją stąd, " +
+    "żeby nie liczyła się podwójnie. Każda waluta to osobny rachunek „Ręczne …” w widoku portfela - można go wyłączyć jak " +
+    "rachunek XTB. Pozycje są w zaszyfrowanym sejfie konta, razem z eksportem."));
+  return root;
+}
+
 // --------------------------------------------------------------------------- ustawienia
 
 function bytes(n) {

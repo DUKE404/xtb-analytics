@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { renderScreen } from "./blocks.js";
-import { aiView, errorNote, resetChat, importView, loginView, mappingView, moreView, periodLabel, settingsView, viewSheet } from "./client.js";
+import { aiView, errorNote, resetChat, importView, loginView, manualView, mappingView, moreView, periodLabel, settingsView, viewSheet } from "./client.js";
 import { el, fmtDate, scrollHints } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
@@ -25,7 +25,7 @@ const ICONS = {
   markets: "M4 19h16M4 15l4-5 4 3 4-6 4 4M17 7h3v3",
 };
 const PERIOD_SHORT = { "": "Całość", ytd: "YTD", "12m": "12M", "24m": "24M", "36m": "3L" };
-const CLIENT_SCREENS = new Set(["import", "mapping", "settings", "ai"]);
+const CLIENT_SCREENS = new Set(["import", "mapping", "settings", "ai", "manual"]);
 const screenParams = new Map();   // parametry kontrolek zapamiętane per ekran
 let loadToken = 0;
 let noPeriod = false;              // dział niezależny od okresu analizy (np. Rynki) - bez paska okresu
@@ -265,6 +265,7 @@ function route() {
   if (CLIENT_SCREENS.has(screen.id)) {
     main.dataset.screen = screen.id;
     const view = screen.id === "import" ? importView(route, reloadAll)
+      : screen.id === "manual" ? manualView(reloadAll, () => go("import", "import"))
       : screen.id === "mapping" ? mappingView(reloadAll)
         : screen.id === "ai" ? aiView() : settingsView(reloadAll, showLogin);
     show(view);

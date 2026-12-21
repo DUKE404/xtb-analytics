@@ -303,6 +303,58 @@ def test_upload_of_real_file_from_phone(page, base_url, sample_path):
     assert not page.errors, page.errors
 
 
+def test_manual_position_add_edit_delete(page, base_url, sample_path):
+    """Pozycje → Dodane ręcznie: w demo zachęta do wgrania eksportu; po wgraniu dodanie, edycja i usunięcie."""
+    page.goto(base_url + "/#/companies/manual")
+    wait_ready(page)
+    assert "dane przykładowe" in page.inner_text("main").lower() and page.locator("main .btn", has_text="Wgraj").count() == 1
+    page.goto(base_url + "/#/import/import")
+    page.wait_for_selector(".drop input")
+    page.set_input_files(".drop input", sample_path)
+    page.wait_for_function("document.querySelector('.statement') && document.querySelector('.statement').textContent.includes('własny eksport')", timeout=90000)
+    page.goto(base_url + "/#/companies/manual")
+    wait_ready(page)
+    assert page.locator("#subnav button[aria-current='page']").inner_text() == "Dodane ręcznie"
+    page.locator("main .btn", has_text="Dodaj pozycję").tap()
+    page.wait_for_selector("dialog.sheet[open] form")
+    form = page.locator("dialog.sheet form")
+    form.locator("button[type=submit]").tap()                                  # puste pola: przeglądarka nie wyśle
+    assert page.locator("dialog.sheet[open]").count() == 1
+    form.locator("select[name=exchange]").select_option("US")
+    assert "(USD)" in form.inner_text()
+    form.locator("input[name=ticker]").fill("aapl")
+    form.locator("input[name=name]").fill("Apple poza XTB")
+    form.locator("input[name=qty]").fill("2,5")
+    form.locator("input[name=price]").fill("200")
+    form.locator("input[name=date]").fill("2025-06-02")
+    shot(page, "98-manual-form", full=False)
+    form.locator("button[type=submit]").tap()
+    page.wait_for_selector("dialog.sheet", state="detached", timeout=90000)
+    wait_ready(page)
+    page.wait_for_selector(".manual-list .map-row")
+    row = page.inner_text(".manual-list")
+    assert "AAPL.US" in row and "2,5 szt." in row and "Apple poza XTB" in row and "02.06.2025" in row
+    shot(page, "99-manual-list")
+    # edycja: liczba sztuk
+    page.locator(".manual-list .map-row").first.tap()
+    page.wait_for_selector("dialog.sheet[open] form")
+    page.locator("dialog.sheet input[name=qty]").fill("3")
+    page.locator("dialog.sheet button[type=submit]").tap()
+    page.wait_for_selector("dialog.sheet", state="detached", timeout=90000)
+    wait_ready(page)
+    page.wait_for_function("document.querySelector('.manual-list') && document.querySelector('.manual-list').textContent.includes('3 szt.')", timeout=30000)
+    # rachunek „Ręczne USD” widać w widoku portfela
+    assert "rachunków" in page.inner_text("#bar-meta .view-btn")
+    # usunięcie
+    page.locator(".manual-list .map-row").first.tap()
+    page.wait_for_selector("dialog.sheet[open] form")
+    page.locator("dialog.sheet .btn.danger").tap()
+    page.wait_for_selector("dialog.sheet", state="detached", timeout=90000)
+    wait_ready(page)
+    assert page.locator(".manual-list").count() == 0 and "Nie masz jeszcze" in page.inner_text("main")
+    assert not page.errors, page.errors
+
+
 def _write(tmp_path, pair):
     path = tmp_path / pair[0]
     path.write_bytes(pair[1])

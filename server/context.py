@@ -12,6 +12,9 @@ from core.portfolio import Portfolio
 from data.loader import (BASE_CHOICES, BENCHMARK_KEYS, MarketBundle, build_portfolio, cfd_symbols, convert_export,
                          export_between, load_market, resolve_since, resolve_until, valuation_date,
                          without_cfd)
+from data.manual import is_manual, manual_accounts
+from data.manual import price_warnings as manual_price_warnings
+from data.manual import validate as validate_manual
 from data.mapping import build_mapping
 from data.sample_generator import ensure_sample
 from data.xtb_parser import XTBExport, merge_exports, parse_accounts
@@ -50,6 +53,7 @@ class Ctx:
     until: str = ""                           # koniec okna analizy (data) albo "" = do daty raportu
     until_date: pd.Timestamp | None = None
     report_date: pd.Timestamp | None = None   # data raportu XTB (skład portfela); pf_full.as_of to dzień wyceny
+    manual: list = field(default_factory=list)   # pozycje dodane ręcznie (po walidacji)
     _cache: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -115,7 +119,7 @@ class Ctx:
 def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame | None = None,
                   provider=None, base: str = "PLN", accounts: list[str] | None = None, parsed: list | None = None,
                   exclude: list[str] | None = None, exclude_cfd: bool = False, since: str = "",
-                  until: str = "", today=None) -> Ctx:
+                  until: str = "", today=None, manual: list | None = None) -> Ctx:
     """files=None -> dane przykładowe (tryb demo, notowania syntetyczne, bez sieci).
 
     base        - waluta wyświetlania (PLN / USD / EUR),
@@ -127,6 +131,8 @@ def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame
     until       - do kiedy analizować (data RRRR-MM-DD; "" = do dnia wyceny),
     today       - dzień wyceny. Domyślnie: dla prawdziwych notowań dzisiejsza data (portfel z raportu jest
                   przedłużany bieżącymi cenami), dla danych przykładowych i syntetycznych - data raportu.
+    manual      - pozycje dodane ręcznie (data/manual.py); każda waluta to wirtualny rachunek „Ręczne XXX”.
+                  W trybie demo pomijane.
     """
     is_demo = files is None
     if is_demo:
@@ -134,6 +140,8 @@ def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame
             files = [("xtb_sample_export.xlsx", fh.read())]
     if parsed is None:
         parsed = parse_accounts(files)
+    manual = [] if is_demo else validate_manual(manual)
+    parsed = [e for e in parsed if not is_manual(e.account)] + manual_accounts(manual)
     ids = {e.account for e in parsed}
     chosen = [a for a in (accounts or []) if a in ids] or None
     if chosen is None and exclude:
@@ -150,6 +158,7 @@ def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame
     exclude_cfd = bool(exclude_cfd and has_cfd)
     work = without_cfd(raw, mapping) if exclude_cfd else raw
     pf_full = build_portfolio(work, mapping, market, as_of=val)
+    pf_full.warnings.extend(manual_price_warnings(manual, market.prices))
     report = pd.Timestamp(raw.as_of).normalize() if raw.as_of is not None else pf_full.as_of
     gap = int((pf_full.as_of - report).days)
     if gap > 0:
@@ -169,4 +178,5 @@ def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame
                files=files, export_raw=raw, export_pln=export_pln, parsed=parsed, overrides=overrides,
                pf_full=pf_full, exclude_cfd=exclude_cfd, has_cfd=has_cfd,
                since=str(since or "") if start is not None else "", since_date=start,
-               until=end.strftime("%Y-%m-%d") if end is not None else "", until_date=end, report_date=report)
+               until=end.strftime("%Y-%m-%d") if end is not None else "", until_date=end, report_date=report,
+               manual=manual)
