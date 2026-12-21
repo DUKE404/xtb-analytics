@@ -95,6 +95,8 @@ def check_blocks(blocks, counts):
         elif kind == "feed":
             for it in b["items"]:
                 assert it["title"] and (it["url"] is None or it["url"].startswith(("https://", "http://")))
+        elif kind == "live":
+            assert b["path"] and b["title"]
         elif kind in ("note", "bullets", "download"):
             assert b.get("text") or b.get("items") or b.get("path")
         else:
@@ -202,7 +204,8 @@ def test_upload_real_file_and_mapping_update(client, sample_path):
     row = next(x for x in r.get_json()["mapping"] if x["symbol"] == "PKN.PL")
     assert row["sector"] == "Paliwa" and row["yf_ticker"] == "PKN.WA"
     after = client.get(f"/api/session/{sid2}/screen/overview").get_json()
-    assert before["blocks"][2]["items"][0]["value"] == pytest.approx(after["blocks"][2]["items"][0]["value"])
+    value = lambda out: next(b for b in out["blocks"] if b["kind"] == "metrics")["items"][0]["value"]   # noqa: E731
+    assert value(before) == pytest.approx(value(after))
     assert client.delete(f"/api/session/{sid2}").status_code == 200
     assert client.get(f"/api/session/{sid2}").status_code == 404
 

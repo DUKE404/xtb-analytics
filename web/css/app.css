@@ -446,6 +446,24 @@ details.section + details.section { border-top: 1px solid var(--line); }
 /* bloki w sekcji nie są kartami w karcie */
 .section-body > .blk { padding: 0; background: none; border: 0; border-radius: 0; }
 
+/* karta „Wartość teraz” (blok live) */
+.blk-live { padding: 14px var(--card-pad) 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.blk-live.is-loading .live-value { color: var(--ink-3); }
+.live-value { margin: 2px 0 0; font: 600 1.75rem/1.15 var(--sans); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.live-change { margin: 4px 0 0; font-size: 0.875rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.live-change b { font-weight: 600; color: var(--ink); }
+.live-change.pos b, .live-extra b.pos { color: var(--pos); }
+.live-change.neg b, .live-extra b.neg { color: var(--neg); }
+.live-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 0; font-size: 0.8125rem; color: var(--ink-2); }
+.live-extra:empty { display: none; }
+.live-extra b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.live-extra .muted { color: var(--ink-3); }
+.session-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--raised);
+  color: var(--ink); font-size: 0.75rem; font-weight: 600; }
+.session-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.session-pill.pre::before, .session-pill.post::before { background: var(--brass); }
+.session-pill.regular::before { background: var(--pos); }
+
 /* odstępy między blokami ekranu - na końcu, żeby resetowane marginesy bloków ich nie nadpisywały */
 main .screen > * + * { margin-top: 16px; }
 main .screen > .statement + * { margin-top: 20px; }

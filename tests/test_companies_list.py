@@ -116,7 +116,7 @@ def test_list_screen_is_first_in_companies_section(api):
     assert comp["id"] == "companies" and [s["id"] for s in comp["screens"]] == ["companies-list", "companies"]
     out = strict_json(c.get(f"/api/session/{sid}/screen/companies-list"))
     check_blocks(out["blocks"], {})
-    assert out["blocks"][0]["text"].startswith("Na ostatniej sesji")
+    assert out["blocks"][0]["text"].replace("\u00a0", " ").startswith("Przed sesją w USA")   # demo: premarket w USA
     rows = _table(out, "Twoje pozycje")["rows"]
     assert len(rows) == 13 and all(r["price"] and r["cls"] in ("akcja", "ETF", "CFD") for r in rows)
     weights = [abs(r["weight"]) for r in rows]
@@ -157,6 +157,7 @@ def test_list_falls_back_to_last_close_when_quotes_fail(monkeypatch):
     def boom(self, row, today=None, parts=()):
         raise RuntimeError("brak sieci")
     monkeypatch.setattr(SyntheticMarketData, "brief", boom)
+    monkeypatch.setattr(SyntheticMarketData, "quotes_ext", lambda self, tickers, hint=None: (_ for _ in ()).throw(RuntimeError("brak sieci")))
     c = authed_client()
     sid = strict_json(c.post("/api/session", data={"demo": "1"}))["sid"]
     out = strict_json(c.get(f"/api/session/{sid}/screen/companies-list"))

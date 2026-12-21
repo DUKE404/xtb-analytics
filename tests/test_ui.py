@@ -137,6 +137,16 @@ def test_overview_loads_with_statement_and_six_numbers(page):
     assert not page.errors, page.errors
 
 
+def test_overview_live_value_with_premarket(page):
+    """Karta „Wartość teraz” dociąga się po narysowaniu Przeglądu; w demo akcje z USA mają premarket."""
+    page.wait_for_selector(".blk-live:not(.is-loading) .session-pill", timeout=30000)
+    card = page.inner_text(".blk-live")
+    assert "Wartość teraz" in card and "zł" in card and "Przed sesją w USA" in card
+    assert "od wczorajszego zamknięcia" in card and "Sam handel przed sesją" in card
+    shot(page, "02-overview-live", full=False)
+    assert not page.errors, page.errors
+
+
 def test_metric_row_expands_explanation(page):
     row = page.locator("button.row").first
     tip = page.locator(".tip").first
@@ -509,7 +519,7 @@ def test_desktop_layout_has_sidebar_and_tiles(desktop):
     wait_ready(page)
     page.locator("#tabs button", has_text="Pozycje").click()
     wait_ready(page)
-    assert page.inner_text("#bar-title") == "Pozycje" and "Na ostatniej sesji" in page.inner_text(".statement")
+    assert page.inner_text("#bar-title") == "Pozycje" and "rośnie" in page.inner_text(".statement").replace("rosną", "rośnie")
     assert page.locator("table.data tbody tr").count() >= 10 and page.locator(".feed li").count() >= 5
     assert page.locator("td.pos").count() >= 1 and page.locator("td.neg").count() >= 1      # zmiany na zielono i czerwono
     shot(page, "d5-companies-list")
@@ -596,7 +606,7 @@ def test_companies_list_on_phone(page, base_url):
     wait_ready(page)
     assert page.inner_text("#bar-title") == "Pozycje"
     assert page.locator("#subnav button[aria-current='page']").inner_text() == "Lista"
-    assert "Na ostatniej sesji" in page.inner_text(".statement")
+    assert "Przed sesją w\u00a0USA" in page.inner_text(".statement")
     assert page.locator("table.data").first.locator("tbody tr").count() == 13
     plus = page.locator("td.pos").first.inner_text()
     assert plus.startswith("+")                                                  # znak, nie tylko kolor
@@ -964,8 +974,11 @@ def test_line_chart_zoom_presets_navigator_and_linked_drawdown(page):
 
 
 def test_line_chart_pinch_and_mouse_brush_zoom(page):
+    page.wait_for_selector(".blk-live:not(.is-loading)")       # karta „Wartość teraz” przesuwa układ, gdy się dociągnie
     fig = _first_line(page)
     body = fig.locator(".chart-body")
+    body.evaluate("e => e.scrollIntoView({ block: 'center' })")   # mysz musi trafić w wykres, a nie w dolny pasek
+    page.wait_for_timeout(50)
     b = body.bounding_box()
     y = b["y"] + b["height"] / 2
     # dwa palce rozsuwane od środka = przybliżenie

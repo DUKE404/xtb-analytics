@@ -50,7 +50,9 @@ def _briefs(ctx, items, today) -> dict:
     """Karty spółek pobrane równolegle. Błąd jednej nie psuje pozostałych."""
     def one(item):
         sym, row = item
-        parts = ("quote", "events", "news") if _is_company(sym, row) else ("quote",)
+        if not _is_company(sym, row):
+            return sym, None, None                    # ETF-y i CFD na indeksy: bez raportów i wiadomości
+        parts = ("events", "news")                    # ceny przychodzą z _quotes (z handlem przed i po sesji)
         try:
             return sym, ctx.provider.brief(row, today, parts), None
         except Exception as exc:
@@ -62,6 +64,49 @@ def _briefs(ctx, items, today) -> dict:
     else:
         res = [one(i) for i in items]
     return {sym: (brief, err) for sym, brief, err in res}
+
+
+SESSION_PL = {"pre": "przed sesją", "post": "po sesji", "regular": "sesja"}
+
+
+def _when(q: dict) -> str:
+    """Skąd jest cena: „przed sesją 14:35” (czas polski), „po sesji 22:10”, „sesja 16:05”, „zamknięcie 19.12”."""
+    sess, t = q.get("session"), q.get("time")
+    ts = None
+    if t:
+        try:
+            ts = pd.Timestamp(t).tz_convert("Europe/Warsaw")
+        except (TypeError, ValueError):
+            ts = None
+    if sess in SESSION_PL:
+        return SESSION_PL[sess] + (f" {ts:%H:%M}" if ts is not None else "")
+    day = ts.normalize().tz_localize(None) if ts is not None else (pd.Timestamp(q["date"]) if q.get("date") else None)
+    if day is None:
+        return "zamknięcie"
+    today = pd.Timestamp.now(tz="Europe/Warsaw").normalize().tz_localize(None)
+    return "dziś" if day >= today else f"zamknięcie {day:%d.%m}"
+
+
+def _ticker(row: dict) -> str:
+    return next((x.strip() for x in str(row.get("yf_ticker") or "").split("|") if x.strip()), "")
+
+
+def _quotes(ctx, items) -> dict:
+    """Notowania „teraz” jednym zapytaniem; w USA z handlem przed i po sesji (data/quotes.py)."""
+    getter = getattr(ctx.provider, "quotes_ext", None)
+    if getter is None:
+        return {}
+    hint = {}
+    for sym, row in items:
+        t = _ticker(row)
+        if t and sym in ctx.market.prices.columns:
+            last = ctx.market.prices[sym].dropna()
+            if len(last):
+                hint[t] = float(last.iloc[-1]) / float(row.get("price_factor") or 1.0)
+    try:
+        return getter([t for t in dict.fromkeys(_ticker(r) for _, r in items) if t], hint=hint)
+    except Exception:
+        return {}
 
 
 def companies_list(ctx, p) -> dict:
@@ -77,6 +122,7 @@ def companies_list(ctx, p) -> dict:
     today = _today(ctx, pf)
     # notowania odświeżają się co 10 minut (klucz z numerem dziesięciominutowego okna)
     briefs = ctx.memo(("briefs", str(today.date()), int(time.time() // 600)), lambda: _briefs(ctx, items, today))
+    quotes = ctx.memo(("quotes_ext", int(time.time() // 300)), lambda: _quotes(ctx, items))
     exposure = pf.current_exposure()
     avg_open = C.avg_open_price(ctx.export_raw.open) if ctx.export_raw is not None else pd.Series(dtype=float)
 
@@ -87,9 +133,11 @@ def companies_list(ctx, p) -> dict:
         name = str(row.get("name") or sym)
         hist = ctx.market.prices[sym] if sym in ctx.market.prices.columns else pd.Series(dtype=float)
         factor = float(row.get("price_factor") or 1.0)
-        q = (brief or {}).get("quote")
-        if q:
-            q = {**q, "price": q["price"] * factor, "prev_close": q["prev_close"] * factor}
+        live = quotes.get(_ticker(row))
+        q = None
+        if live:
+            q = {"price": live["price"] * factor, "prev_close": live["ref"] * factor, "time": live.get("time"),
+                 "session": live.get("session"), "close": live["close"] * factor, "date": live.get("date")}
         else:
             q = C.quote_from_history(hist)
             if q:
@@ -107,7 +155,9 @@ def companies_list(ctx, p) -> dict:
              "price": f"{B.f_num(q['price'], 2)} {cur}".strip() if not (is_cfd and not str(sym).endswith("_4")) else B.f_num(q["price"], 2),
              "chg": chg, "day": e * chg if chg == chg else np.nan, "weight": e / equity,
              "since": C.since_purchase(q["price"], avg_open.get(sym), 1.0 if e >= 0 else -1.0),
-             "off_high": C.off_high(hist, q["price"]), "report": "–", "report_days": 10 ** 6}
+             "off_high": C.off_high(hist, q["price"]), "report": "–", "report_days": 10 ** 6,
+             "when": _when(q), "session": q.get("session"),
+             "ext": (q["price"] / q["close"] - 1) if q.get("session") in ("pre", "post") and q.get("close") else np.nan}
         ev = (brief or {}).get("events") if _is_company(sym, row) else None
         if ev:
             ecur = ev.get("currency") or cur
@@ -148,7 +198,10 @@ def companies_list(ctx, p) -> dict:
     divs.sort(key=lambda x: x["date"])
 
     verb = _plural(br["up"], "rośnie", "rosną", "rośnie")
-    lead = (f"Na ostatniej sesji {verb} {br['up']} z {br['n']} pozycji; razem zmieniają wartość portfela o "
+    sessions = set(t["session"].dropna())
+    when = ("Przed sesją w USA" if "pre" in sessions else "Po sesji w USA" if "post" in sessions
+            else "Dziś" if "regular" in sessions else "Na ostatniej sesji")
+    lead = (f"{when} {verb} {br['up']} z {br['n']} pozycji; razem zmieniają wartość portfela o "
             f"{B.f_pct(br['contribution'], 2, sign=True)} ({'+' if day_total > 0 else ''}{B.f_pln(day_total)}).")
     ch = t.set_index("name")["chg"].dropna()
     sub = (f"Najmocniej w górę: {ch.idxmax()} {B.f_pct(ch.max(), 1, sign=True)}. "
@@ -178,10 +231,12 @@ def companies_list(ctx, p) -> dict:
         B.table(t, [("name", "Pozycja", "text"), ("price", "Cena", "text"), ("chg", "Dzień", "pct", 2, True),
                     ("day", "Dzień (kwota)", "pln", 0, True), ("weight", "Waga", "pct", 1),
                     ("since", "Od zakupu", "pct", 1, True), ("off_high", "Od szczytu 52 tyg.", "pct", 1),
-                    ("report", "Raport", "text"), ("cls", "Rodzaj", "text")],
+                    ("report", "Raport", "text"), ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")],
                 "Twoje pozycje",
-                "Dzień = zmiana ceny od poprzedniego zamknięcia. Kwota to szacunek w walucie wyświetlania. Od zakupu = cena "
-                "wobec średniej ceny otwarcia (bez walut, dywidend i prowizji). Gwiazdka przy dacie raportu = data szacunkowa.",
+                "Dzień = zmiana ceny od zamknięcia poprzedniej sesji; akcje i ETF-y z USA przed sesją i po sesji mają cenę "
+                "z tego handlu (kolumna Notowanie), więc przed sesją Dzień to zmiana od wczorajszego zamknięcia. "
+                "Kwota to szacunek w walucie wyświetlania. Od zakupu = cena wobec średniej ceny otwarcia (bez walut, "
+                "dywidend i prowizji). Gwiazdka przy dacie raportu = data szacunkowa.",
                 limit=25),
         B.chart(B.hbar(t.set_index("name")["chg"].dropna().sort_values(ascending=False), "pct", 2, signed=True),
                 "Zmiana dzienna", "Zmiana ceny instrumentu od poprzedniego zamknięcia."),
@@ -235,7 +290,9 @@ def companies_list(ctx, p) -> dict:
     latest = max(quote_times)[:10] if quote_times else None
     src = "dane przykładowe (zmyślone)" if ctx.is_demo else "Yahoo Finance"
     blocks.append(B.note(f"Źródło: {src}" + (f", najnowsze notowanie z {pd.Timestamp(latest):%d.%m.%Y}" if latest else "")
-                         + ". Ceny mogą być opóźnione o kilkanaście minut; lista odświeża się co 10 minut. Skład portfela "
+                         + ". Ceny mogą być opóźnione o kilkanaście minut; notowania odświeżają się co 5 minut, terminy i "
+                         "wiadomości co 10. Handel przed sesją (od 10:00) i po sesji (do 2:00 czasu polskiego) dotyczy akcji "
+                         "i ETF-ów z USA - przy małych obrotach ceny bywają przypadkowe. Skład portfela "
                          f"pochodzi z raportu XTB z {(ctx.report_date or pf.as_of):%d.%m.%Y} i nie zależy od wybranego okresu analizy. "
                          "Terminy raportów potrafią się zmieniać."))
     return {"title": "Lista", "blocks": blocks}

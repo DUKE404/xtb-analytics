@@ -409,6 +409,14 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
         p = Params({**dict(request.args), **{k: v for k, v in body.items() if k in ("rf", "bench")}})
         return ctx.memo(("ai_payload", round(p.rf, 4), p.bench), lambda: builder.build(ctx, p.rf, p.bench)), body
 
+    @app.get("/api/session/<sid>/live")
+    def live_view(sid):
+        """Wartość portfela teraz z bieżących notowań (w USA także przed sesją i po sesji) - karta na Przeglądzie."""
+        from server.widget import live_value
+        ctx = get_ctx(sid)
+        B.set_currency(ctx.base)
+        return ok(B.jsonable(live_value(ctx)))
+
     @app.get("/api/session/<sid>/widget")
     def widget_view(sid):
         """Tekst składu portfela dla widżetu na ekranie głównym (użytkownik sam go udostępnia albo wkleja)."""

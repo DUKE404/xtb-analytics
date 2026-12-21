@@ -261,7 +261,45 @@ function controls(b, ctx) {
   return box;
 }
 
-const KINDS = { statement, metrics, chart, table, note, bullets, feed, section, download, controls };
+const SESSION_PL = { pre: "Przed sesją w USA", post: "Po sesji w USA", regular: "Sesja w USA trwa" };
+const SINCE_PL = { pre: "od wczorajszego zamknięcia", post: "od poprzedniego zamknięcia, z handlem po sesji",
+  regular: "od poprzedniego zamknięcia" };
+
+function clock(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Karta dociągana po narysowaniu ekranu (np. wartość portfela teraz, z handlem przed sesją w USA).
+ *  Ekran nie czeka na sieć; gdy zapytanie się nie uda, karta znika. */
+function live(b, ctx) {
+  const value = el("p", { class: "live-value", "aria-live": "polite" }, "…");
+  const line = el("p", { class: "live-change" });
+  const extra = el("p", { class: "live-extra" });
+  const out = el("section", { class: "is-loading" }, title(b.title), value, line, extra,
+    b.caption ? el("p", { class: "caption" }, b.caption) : null);
+  if (!ctx || !ctx.onFetch) { out.hidden = true; return out; }
+  ctx.onFetch(b.path).then((d) => {
+    out.classList.remove("is-loading");
+    value.textContent = fmt(d.value, "pln", 0);
+    const pct = typeof d.change_pct === "number" ? ` (${fmt(d.change_pct, "pct", 2, true)})` : "";
+    line.className = "live-change" + (d.change > 0 ? " pos" : d.change < 0 ? " neg" : "");
+    line.replaceChildren(el("b", {}, fmt(d.change, "pln", 0, true) + pct), " " + (SINCE_PL[d.session] || "od ostatniego zamknięcia"));
+    const bits = [];
+    if (d.session) bits.push(el("span", { class: "session-pill " + d.session }, `${SESSION_PL[d.session]}${clock(d.time) ? " · " + clock(d.time) : ""}`));
+    if (d.session === "pre" || d.session === "post") {
+      bits.push(el("span", {}, `${d.session === "pre" ? "Sam handel przed sesją" : "Sam handel po sesji"}: `,
+        el("b", { class: d.ext > 0 ? "pos" : d.ext < 0 ? "neg" : null }, fmt(d.ext, "pln", 0, true) +
+          (typeof d.ext_pct === "number" ? ` (${fmt(d.ext_pct, "pct", 2, true)})` : ""))));
+    }
+    if (d.missing && d.missing.length) bits.push(el("span", { class: "muted" }, `Bez bieżących notowań (wycena z raportu): ${d.missing.slice(0, 4).join(", ")}${d.missing.length > 4 ? " i inne" : ""}.`));
+    extra.replaceChildren(...bits);
+  }).catch(() => out.remove());
+  return out;
+}
+
+const KINDS = { statement, metrics, chart, table, note, bullets, feed, section, download, controls, live };
 
 export function renderBlock(b, ctx) {
   const fn = KINDS[b.kind];

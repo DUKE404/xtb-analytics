@@ -6,8 +6,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import threading
-import time
 import zipfile
 
 import numpy as np
@@ -406,55 +404,12 @@ def parse_news(items, limit: int = 6) -> list[dict]:
     return out[:limit]
 
 
-# --------------------------------------------------------------------------- notowania dla widżetu
-QUOTE_TTL = 300.0                                   # s: ta sama cena dla wszystkich widżetów przez 5 minut
-_QUOTES: dict[str, tuple[float, list[float]]] = {}
-_QUOTES_LOCK = threading.Lock()
-
-
-def parse_download(df: pd.DataFrame, tickers: list[str]) -> dict[str, list[float]]:
-    """Z wyniku yf.download (dzienne świece, kilka dni): [ostatnia cena, zamknięcie poprzedniej sesji]."""
-    out: dict[str, list[float]] = {}
-    if df is None or df.empty or "Close" not in df.columns.get_level_values(0):
-        return out
-    close = df["Close"]
-    if isinstance(close, pd.Series):
-        close = close.to_frame(tickers[0])
-    for t in tickers:
-        if t not in close.columns:
-            continue
-        s = pd.to_numeric(close[t], errors="coerce").dropna()
-        s = s[s > 0]
-        if len(s):
-            out[t] = [round(float(s.iloc[-1]), 6), round(float(s.iloc[-2] if len(s) > 1 else s.iloc[-1]), 6)]
-    return out
-
-
+# --------------------------------------------------------------------------- notowania „teraz” (widżet, wartość teraz)
 def fetch_quotes(tickers: list[str]) -> dict[str, list[float]]:
-    """Bieżące ceny tickerów Yahoo jednym zapytaniem (yfinance), z pamięcią podręczną na 5 minut.
-
-    Gdy Yahoo nie odpowie, wracają ostatnie znane ceny (jeśli są) - widżet pokaże je jako nieświeże.
-    """
-    now = time.time()
-    with _QUOTES_LOCK:
-        fresh = {t: v for t, (at, v) in ((t, _QUOTES[t]) for t in tickers if t in _QUOTES) if now - at < QUOTE_TTL}
-    missing = [t for t in tickers if t not in fresh]
-    got: dict[str, list[float]] = {}
-    if missing:
-        try:
-            import yfinance as yf
-            df = yf.download(missing, period="5d", interval="1d", progress=False, auto_adjust=False,
-                             threads=True, group_by="column")
-            got = parse_download(df, missing)
-        except Exception:                           # brak sieci albo biblioteki: zostają stare ceny
-            got = {}
-        with _QUOTES_LOCK:
-            for t, v in got.items():
-                _QUOTES[t] = (now, v)
-            stale = {t: _QUOTES[t][1] for t in missing if t not in got and t in _QUOTES}
-    else:
-        stale = {}
-    return {**stale, **fresh, **got}
+    """[cena teraz, zamknięcie poprzedniej sesji] dla widżetu. W USA cena obejmuje handel przed i po sesji
+    (data/quotes.py); przed sesją odniesieniem jest wczorajsze zamknięcie."""
+    from data import quotes as Q
+    return {t: [round(v["price"], 6), round(v["ref"], 6)] for t, v in Q.fetch(tickers).items()}
 
 
 class LiveMarketData:
@@ -568,6 +523,11 @@ class LiveMarketData:
 
     def quotes(self, tickers: list[str]) -> dict[str, list[float]]:
         return fetch_quotes(tickers)
+
+    def quotes_ext(self, tickers: list[str], hint: dict | None = None) -> dict[str, dict]:
+        """Notowania „teraz” z sesją (pre / regular / post) - patrz data/quotes.py. `hint` nieużywany (demo)."""
+        from data import quotes as Q
+        return Q.fetch(tickers)
 
     def fx_rates(self, currency: str, start, end) -> pd.Series:
         cur = currency.upper()

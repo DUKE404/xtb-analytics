@@ -32,17 +32,20 @@ def _short(v: float, sig: int = 6) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def widget_text(ctx) -> dict:
-    """Tekst dla widżetu z bieżącego składu portfela (cała historia, bez okna analizy)."""
+def portfolio_legs(ctx) -> dict:
+    """Skład portfela jako „nogi” wyceniane bieżącymi notowaniami (ta sama logika dla widżetu i „wartości teraz”).
+
+    Noga: ticker Yahoo, mnożnik, waluta notowania (None = waluta bazowa albo noga kursu), cena z dnia składu.
+    Wartość nogi = mnożnik x cena x kurs waluty. Reszta wartości portfela (gotówka w walucie bazowej, stała część
+    wyniku CFD, pozycje bez notowań) jest w `const`, więc w dniu składu suma równa się wartości w aplikacji."""
     pf = ctx.pf_full or ctx.pf
     base = pf.base
     last = -1
     equity = float(pf.equity.iloc[last])
-    deposits = float(pf.flows.sum())
     exposure = pf.current_exposure()
     qty = pf.qty.iloc[last]
     rates: dict[str, float] = {}
-    legs = []        # (|ekspozycja|, ekspozycja, token, waluta)
+    legs = []
     for sym, e in exposure.items():
         if abs(float(qty.get(sym, 0.0))) < 1e-12:
             continue
@@ -60,28 +63,37 @@ def widget_text(ctx) -> dict:
             cur, mult, fx = "GBP", mult * 0.01, fx * 100
         if cur != base:
             rates[cur] = fx
-        token = f"{ticker}*{_short(mult)}" + (f"*{cur}" if cur != base else "") + f"@{_short(raw)}"
-        legs.append((abs(float(e)), float(e), token, cur))
-    # gotówka w innych walutach zmienia wartość razem z kursem: pozycja na kursie (np. USDPLN=X)
+        legs.append({"symbol": sym, "ticker": ticker, "mult": mult, "cur": cur if cur != base else None,
+                     "raw": raw, "exposure": float(e), "name": str(meta.get("name") or sym)})
+    # gotówka w innych walutach zmienia wartość razem z kursem: noga na kursie (np. USDPLN=X)
     cash = pf.cash_by_currency.iloc[last] if pf.cash_by_currency is not None else pd.Series(dtype=float)
     for cur, amount in cash.items():
         cur = str(cur).upper()
         if cur == base or abs(float(amount)) < 1 or cur not in rates:
             continue
         rate = rates[cur]
-        token = f"{cur}{base}=X*{_short(float(amount) / rate)}@{_short(rate)}"
-        legs.append((abs(float(amount)), float(amount), token, None))
+        legs.append({"symbol": None, "ticker": f"{cur}{base}=X", "mult": float(amount) / rate, "cur": None,
+                     "raw": rate, "exposure": float(amount), "name": f"gotówka {cur}"})
+    legs.sort(key=lambda x: -abs(x["exposure"]))
+    return {"base": base, "equity": equity, "deposits": float(pf.flows.sum()), "rates": rates, "legs": legs,
+            "day": pd.Timestamp(ctx.report_date or pf.as_of).strftime("%Y-%m-%d")}
 
-    legs.sort(key=lambda x: -x[0])
-    day = pd.Timestamp(ctx.report_date or pf.as_of).strftime("%Y-%m-%d")
+
+def widget_text(ctx) -> dict:
+    """Tekst dla widżetu z bieżącego składu portfela (cała historia, bez okna analizy)."""
+    p = portfolio_legs(ctx)
+    base, equity, rates, legs = p["base"], p["equity"], p["rates"], p["legs"]
+
+    def token(leg):
+        return f"{leg['ticker']}*{_short(leg['mult'])}" + (f"*{leg['cur']}" if leg["cur"] else "") + f"@{_short(leg['raw'])}"
 
     def build(n: int) -> str:
         kept = legs[:n]
-        k = equity - sum(e for _, e, _, _ in kept)
-        used = {c for *_, c in kept if c and c != base}
+        k = equity - sum(leg["exposure"] for leg in kept)
+        used = {leg["cur"] for leg in kept if leg["cur"]}
         fx_part = ",".join(f"{c}:{_short(rates[c])}" for c in sorted(used))
-        head = [f"XTBA1 {base} T={day} K={round(k)} D={round(deposits)}"] + ([f"FX={fx_part}"] if fx_part else [])
-        return " ".join(head + [t for _, _, t, _ in kept])
+        head = [f"XTBA1 {base} T={p['day']} K={round(k)} D={round(p['deposits'])}"] + ([f"FX={fx_part}"] if fx_part else [])
+        return " ".join(head + [token(leg) for leg in kept])
 
     n = len(legs)
     text = build(n)
@@ -89,3 +101,68 @@ def widget_text(ctx) -> dict:
         n -= 1
         text = build(n)
     return {"text": text, "positions": n, "frozen": len(legs) - n, "base": base, "value": round(equity, 2)}
+
+
+SESSION_ORDER = ("pre", "post", "regular")
+
+
+def live_value(ctx) -> dict:
+    """Wartość portfela „teraz” z bieżących notowań, w USA także przed sesją i po sesji.
+
+    value     - wartość teraz,
+    change    - zmiana od zamknięcia poprzedniej sesji (przed sesją: od wczorajszego zamknięcia),
+    ext       - zmiana z samego handlu przed/po sesji (od ostatniego oficjalnego zamknięcia),
+    session   - "pre" / "post" / "regular" / None: co dzieje się teraz z pozycjami z USA."""
+    p = portfolio_legs(ctx)
+    legs, base = p["legs"], p["base"]
+    fx_tickers = sorted({f"{leg['cur']}{base}=X" for leg in legs if leg["cur"]})
+    tickers = list(dict.fromkeys([leg["ticker"] for leg in legs] + fx_tickers))
+    hint = {leg["ticker"]: leg["raw"] for leg in legs} | {f"{c}{base}=X": r for c, r in p["rates"].items()}
+    getter = getattr(ctx.provider, "quotes_ext", None)
+    try:
+        q = getter(tickers, hint=hint) if getter else {}
+    except Exception:
+        q = {}
+
+    def fx(cur, field):
+        if not cur:
+            return 1.0
+        f = q.get(f"{cur}{base}=X")
+        return float(f[field]) if f else p["rates"][cur]
+
+    const = p["equity"] - sum(leg["exposure"] for leg in legs)
+    now = ref = close = const
+    ext = 0.0
+    sessions: dict[str, float] = {}
+    missing, rows, times = [], [], []
+    for leg in legs:
+        quote = q.get(leg["ticker"])
+        if not quote:
+            missing.append(leg["name"])
+            v = leg["mult"] * leg["raw"] * fx(leg["cur"], "price")
+            now, ref, close = now + v, ref + v, close + v
+            continue
+        v_now = leg["mult"] * quote["price"] * fx(leg["cur"], "price")
+        v_ref = leg["mult"] * quote["ref"] * fx(leg["cur"], "ref")
+        v_close = leg["mult"] * quote["close"] * fx(leg["cur"], "price")
+        now, ref, close = now + v_now, ref + v_ref, close + v_close
+        sess = quote.get("session")
+        if sess in ("pre", "post"):
+            ext += v_now - v_close
+        if sess:
+            sessions[sess] = sessions.get(sess, 0.0) + abs(leg["exposure"])
+        if quote.get("time"):
+            times.append(quote["time"])
+        if leg["symbol"]:
+            rows.append({"name": leg["name"], "ticker": leg["ticker"], "session": sess, "price": quote["price"],
+                         "change": quote["price"] / quote["ref"] - 1 if quote["ref"] else None,
+                         "ext": quote["price"] / quote["close"] - 1 if sess in ("pre", "post") and quote["close"] else None})
+    session = next((s for s in SESSION_ORDER if s in sessions), None)
+    total = sum(abs(leg["exposure"]) for leg in legs) or 1.0
+    return {"base": base, "value": round(now, 2), "ref": round(ref, 2), "change": round(now - ref, 2),
+            "change_pct": (now / ref - 1) if ref else None, "ext": round(ext, 2),
+            "ext_pct": (ext / close) if close and session in ("pre", "post") else None, "session": session,
+            "session_share": (sessions.get(session, 0.0) / total) if session else 0.0,
+            "time": max(times) if times else None, "missing": missing, "positions": rows,
+            "value_at_report": round(p["equity"], 2), "day": p["day"],
+            "source": "dane przykładowe (zmyślone)" if ctx.is_demo else "Yahoo Finance"}

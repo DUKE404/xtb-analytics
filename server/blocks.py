@@ -1,7 +1,7 @@
 """Klocki, z których serwer składa ekrany. Interfejs mobilny umie narysować każdy z nich,
 więc nowy ekran to tylko nowa funkcja w Pythonie - bez zmian we froncie.
 
-Rodzaje bloków: statement, metrics, chart, table, note, bullets, controls, section, download, feed.
+Rodzaje bloków: statement, metrics, chart, table, note, bullets, controls, section, download, feed, live.
 Formaty liczb (`fmt`): pln (kwota w walucie wyświetlania), zl (zawsze złote), pct, num, int, days,
 x (mnożnik), text.
 Kolory serii: numer miejsca w palecie 0-7 albo nazwa: 'neutral', 'pos', 'neg'.
@@ -293,3 +293,10 @@ def curve(labels: list[str], series: list[dict], fmt: str = "pct", digits: int |
     return {"type": "curve", "labels": [str(x) for x in labels], "fmt": fmt, "digits": digits,
             "series": [{"name": str(s["name"]), "values": _round([math.nan if v is None else v for v in s["values"]]),
                         "color": s.get("color", i % 8)} for i, s in enumerate(series)]}
+
+
+def live(path: str, title: str | None = None, caption: str | None = None) -> dict:
+    """Karta dociągana przez telefon po narysowaniu ekranu (GET /api/session/<sid>/<path>) - np. wartość portfela
+    z bieżących notowań. Ekran nie czeka na sieć; gdy zapytanie się nie uda, karta po prostu znika."""
+    return {"kind": "live", "path": path, "title": title, "caption": caption}
+

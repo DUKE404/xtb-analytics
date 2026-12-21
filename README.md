@@ -178,6 +178,25 @@ Raport z xStation pokazuje stan z chwili eksportu. Aplikacja bierze z niego **sk
 je **bieżącymi cenami i kursami na dzisiejszy dzień**. Na pasku u góry widać wtedy „wycena 12.11 · skład z 11.11”.
 Transakcji, wpłat i dywidend po dacie raportu aplikacja nie zna - po każdej zmianie w portfelu wgraj nowy eksport.
 
+### Wartość teraz, także przed sesją i po sesji w USA
+
+Na Przeglądzie, pod pierwszym zdaniem, jest karta **Wartość teraz**: skład z raportu wyceniony bieżącymi notowaniami
+i kursami walut. Akcje i ETF-y z USA są wyceniane także **przed sesją** (premarket, od 10:00 czasu polskiego) i **po
+sesji** (after-hours, do 2:00). Karta pokazuje:
+
+- wartość portfela teraz i zmianę od zamknięcia poprzedniej sesji (przed sesją: od wczorajszego zamknięcia),
+- co się teraz dzieje („Przed sesją w USA · 14:35”) i ile z tej zmiany daje sam handel przed lub po sesji,
+- pozycje bez bieżących notowań (te liczy po cenie z raportu).
+
+Karta dociąga się po otwarciu Przeglądu, więc ekran nie czeka na notowania. Ceny odświeżają się co 5 minut. Tak samo
+liczy wartość **widżet** na ekranie głównym telefonu (sam składa wartość z notowań, więc przed sesją też pokazuje
+premarket). Lista w dziale **Pozycje** ma kolumnę **Notowanie** („przed sesją 14:35”, „po sesji 22:10”, „sesja”,
+„dziś”, „zamknięcie 19.12”), a zmiana dnia przed sesją to zmiana od wczorajszego zamknięcia.
+
+Ograniczenia: handel poza sesją jest tylko dla akcji i ETF-ów z giełd w USA - spółki z GPW, Europy, CFD na indeksy
+i surowce wyceniane są ostatnią ceną z sesji. Przed sesją obroty są małe, więc ceny bywają przypadkowe. Wykresy
+i statystyki (Wyniki, Ryzyko) nadal liczą się z zamknięć sesji.
+
 ### Tabele: sortowanie i eksport
 
 Kliknięcie nagłówka kolumny sortuje tabelę (malejąco → rosnąco → kolejność wyjściowa). Pod tabelą jest

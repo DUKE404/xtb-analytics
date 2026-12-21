@@ -191,6 +191,26 @@ class SyntheticMarketData:
             out[t] = [price, round(price / (1 + ((seed >> 8) % 401 - 200) / 10000), 2)]
         return out
 
+    def quotes_ext(self, tickers: list[str], hint: dict | None = None) -> dict[str, dict]:
+        """Demo „przed sesją”: akcje i ETF-y z USA mają zmyślony premarket (±1,5%) od ceny z dnia składu (`hint`),
+        pozostałe - cenę z dnia składu. Deterministyczne, bez sieci."""
+        import zlib
+
+        from data.quotes import is_us_listed
+        out = {}
+        day = pd.Timestamp(self.market.dates[-1]).normalize() + pd.Timedelta(hours=13, minutes=45)   # 8:45 w NY
+        for t in tickers:
+            base = float((hint or {}).get(t) or 0)
+            if base <= 0:
+                continue
+            if is_us_listed(t):
+                move = ((zlib.crc32(("pre" + t).encode()) % 301) - 150) / 10000
+                out[t] = {"price": round(base * (1 + move), 6), "ref": base, "close": base, "session": "pre",
+                          "time": day.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            else:
+                out[t] = {"price": base, "ref": base, "close": base, "session": None, "time": None}
+        return out
+
     def fx_rates(self, currency: str, start, end) -> pd.Series:
         cur = currency.upper()
         fx = self.market.fx

@@ -480,3 +480,24 @@ tu zastosowania.
 - „Zmiana dnia” to zmiana od zamknięcia poprzedniej sesji każdego instrumentu (w weekend: zmiana z piątku).
 - W trybie demo przycisk jest ukryty - zmyślone ceny demo nie pasowałyby do notowań na żywo.
 - Kolory widżetu dobrał kreator widżetów Claude (jasny róż / śliwka); zmiana koloru to prośba do Claude o zmianę widżetu.
+
+### Wartość teraz: handel przed sesją i po sesji w USA
+- Jedno źródło cen „teraz” (`data/quotes.py`) dla karty na Przeglądzie, listy pozycji i widżetu (`/api/quotes`).
+  Dwa zapytania do Yahoo na listę: dzienne świece (oficjalne zamknięcia) i świece 5-minutowe z `prepost=True` -
+  to drugie tylko dla tickerów z USA (bez sufiksu giełdy, nie `^`, `=X`, `=F`). Wspólna pamięć 5 minut.
+- Sesję rozpoznaję po czasie ostatniej świecy w Nowym Jorku: 4:00-9:30 przed sesją, 9:30-16:00 sesja,
+  16:00-20:00 po sesji. Świeca sesji starsza niż 30 minut = sesja zakończona bez handlu po sesji.
+- Zmiana dnia liczona od zamknięcia poprzedniej sesji: przed sesją od wczorajszego (więc to sam premarket), po
+  sesji od wczorajszego (dzień + after-hours). Osobno „sam handel przed/po sesji” = od ostatniego oficjalnego
+  zamknięcia. Widżet dostaje [cena teraz, zamknięcie odniesienia] - format bez zmian, zmienia się tylko cena.
+- Wartość teraz = część stała + Σ mnożnik × cena teraz × kurs teraz (`server/widget.py`, `portfolio_legs`) - ta
+  sama rozkładówka co tekst widżetu, ale bez skracania do 500 znaków. Przy cenach z dnia składu równa się
+  wartości w aplikacji (test). Kursy walut też bieżące (`USDPLN=X` itd.).
+- Karta jest nowym rodzajem bloku `live`: serwer podaje adres, telefon dociąga dane po narysowaniu ekranu
+  (`GET /api/session/<sid>/live`). Przegląd nie czeka na sieć; przy błędzie karta znika.
+- Lista pozycji bierze ceny z tego samego źródła (jednym zapytaniem), a z karty spółki w Yahoo już tylko terminy
+  raportów i wiadomości - mniej zapytań, spójne liczby z kartą na Przeglądzie.
+- Demo: akcje i ETF-y z USA mają zmyślony premarket (±1,5%) od ceny z dnia składu.
+- Poza zakresem: handel poza sesją dla CFD na indeksy USA (XTB notuje je prawie całą dobę, ale Yahoo podaje indeks
+  tylko w sesji) - można by je wyceniać kontraktami terminowymi (np. ES=F), ale to inna cena niż w XTB.
+

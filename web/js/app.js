@@ -208,6 +208,7 @@ async function loadServerScreen(name) {
         screenParams.set(name, { ...(screenParams.get(name) || {}), ...patch });
         loadServerScreen(name);
       },
+      onFetch: (path) => api.get(path),
       onDownload: async (path, filename, btn) => {
         btn.disabled = true;
         try { await api.download(path, filename); } catch (err) { btn.after(errorNote(err)); } finally { btn.disabled = false; }

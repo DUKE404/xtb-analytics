@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import re
 
-import pandas as pd
 
-from data.providers import parse_download
 from server.widget import LIMIT, _short
 from tests.helpers import authed_client
 
@@ -99,13 +97,15 @@ def test_quotes_rate_limited_per_ip():
     assert anon.get("/api/quotes?t=AAPL", environ_base={"REMOTE_ADDR": "10.0.0.10"}).status_code == 200
 
 
-def test_parse_download_takes_last_and_previous_close():
-    idx = pd.to_datetime(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"])
-    cols = pd.MultiIndex.from_product([["Close", "Open"], ["AAPL", "CDR.WA"]])
-    df = pd.DataFrame([[248.0, 255.0, 1, 1], [249.5, 258.0, 1, 1], [250.1, None, 1, 1], [252.4, 257.8, 1, 1]], index=idx, columns=cols)
-    out = parse_download(df, ["AAPL", "CDR.WA", "XXX"])
-    assert out == {"AAPL": [252.4, 250.1], "CDR.WA": [257.8, 258.0]}
-    assert parse_download(pd.DataFrame(), ["AAPL"]) == {}
+def test_widget_quotes_include_premarket(monkeypatch):
+    """Widżet dostaje [cena teraz, zamknięcie odniesienia]; przed sesją w USA cena to premarket, a odniesienie
+    to wczorajsze zamknięcie (data/quotes.py)."""
+    from data import providers as P
+    from data import quotes as Q
+    monkeypatch.setattr(Q, "fetch", lambda tickers: {"AAPL": {"price": 253.0, "ref": 250.0, "close": 250.0,
+                                                               "session": "pre", "time": None}})
+    assert P.fetch_quotes(["AAPL"]) == {"AAPL": [253.0, 250.0]}
+
 
 
 def test_short_number_has_no_exponent():

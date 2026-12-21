@@ -36,6 +36,9 @@ def overview(ctx, p) -> dict:
     dd = perf.drawdown_series(pf.returns).to_frame("Obsunięcie")
     blocks = [
         B.statement(lead, sub),
+        B.live("live", "Wartość teraz",
+               "Skład z raportu XTB wyceniony bieżącymi notowaniami; akcje i ETF-y z USA także przed sesją i po sesji. "
+               "Kursy walut też bieżące. Ceny mogą być opóźnione o kilkanaście minut."),
         B.chart(B.line(eq, "pln", 0, delta="abs", group="overview"), "Wartość portfela a wpłacony kapitał"),
         B.metrics([
             B.metric("Wartość portfela", equity, "pln"),
