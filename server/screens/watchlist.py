@@ -80,6 +80,8 @@ def _when(q: dict) -> str:
             ts = pd.Timestamp(t).tz_convert("Europe/Warsaw")
         except (TypeError, ValueError):
             ts = None
+    if q.get("change", 0) is None:
+        return "bez notowań, cena z raportu"
     if sess in SESSION_PL:
         if ts is None:
             return SESSION_PL[sess]
@@ -97,17 +99,35 @@ def _held(ctx):
     pf = ctx.pf_full or ctx.pf
     qty = pf.qty.iloc[-1]
     m = ctx.mapping.set_index("symbol")
+    offset = set(C.offset_symbols(ctx.export_raw.open, qty)) if ctx.export_raw is not None else set()
     return pf, float(pf.equity.iloc[-1]), [(s, m.loc[s].to_dict() | {"symbol": s}) for s in qty.index
-                                           if abs(qty[s]) > 1e-12 and s in m.index]
+                                           if (abs(qty[s]) > 1e-12 or s in offset) and s in m.index]
 
 
 EMPTY = "W portfelu nie ma otwartych pozycji."
 
 
+def _closed(ctx, pf, open_symbols: set) -> list[dict]:
+    """Instrumenty w całości sprzedane: ile dały łącznie i kiedy zamknięto ostatnią sztukę (od najnowszych)."""
+    c = ctx.export_raw.closed if ctx.export_raw is not None else None
+    if c is None or not len(c):
+        return []
+    last = c.groupby("symbol")["close_time"].max().sort_values(ascending=False)
+    syms = [s for s in last.index if s not in open_symbols and s in pf.qty.columns]
+    if not syms:
+        return []
+    pnl = pf.pnl.sum()
+    rows = [{"name": str(pf.meta["name"].get(s, s)), "sub": f"zamknięta {last[s]:%d.%m.%Y}", "value": float(pnl.get(s, 0.0)), "signed": True,
+             "share": None, "change": None, "to": B.position_link(s)} for s in syms]
+    return [B.section(f"Zamknięte pozycje ({len(rows)})", [B.holdings(rows),
+                      B.note("Łączny wynik od pierwszej do ostatniej transakcji, z walutą, dywidendami i kosztami.")], open_=False)]
+
+
 def companies_list(ctx, p) -> dict:
     pf, equity, items = _held(ctx)
-    if not items or equity <= 0:
-        return {"title": "Lista", "blocks": [B.statement(EMPTY, "Lista pokazuje instrumenty, które masz teraz na rachunku.")]}
+    closed = _closed(ctx, pf, {s for s, _ in items})
+    if not items:
+        return {"title": "Lista", "blocks": [B.statement(EMPTY, "Lista pokazuje instrumenty, które masz teraz na rachunku.")] + closed}
     live = live_value(ctx)
     now = {r["symbol"]: r for r in live["positions"]}
     missing = set(live["missing"])
@@ -124,34 +144,37 @@ def companies_list(ctx, p) -> dict:
         points = row["asset_class"] == "CFD" and not str(sym).endswith("_4")          # CFD na indeks: punkty, nie waluta
         base = {"sym": sym, "name": name, "cls": CLASS_PL.get(row["asset_class"], row["asset_class"])}
         if q is None:                                  # bez tickera i historii: wycena po cenie zakupu, bez zmiany dnia
-            rows.append(base | {"price": "–", "chg": np.nan, "day": np.nan, "value": e, "weight": e / equity, "since": np.nan,
-                                "off_high": np.nan, "when": "bez notowań", "session": None})
+            rows.append(base | {"price": "–", "chg": np.nan, "day": np.nan, "value": e, "weight": e / equity if equity > 0 else np.nan, "since": np.nan,
+                                "off_high": np.nan, "when": "kupno i sprzedaż się znoszą" if abs(e) < 1e-9 else "bez notowań", "session": None})
             continue
         price = f"{B.f_num(q['price'], 2)}" + ("" if points else f" {cur}")
         rows.append(base | {
-            "price": price, "chg": q["change"] if q["change"] is not None else np.nan, "day": q["day"], "value": q["value"],
-            "weight": q["value"] / live["value"] if live["value"] else np.nan,
-            "since": C.since_purchase(q["price"], avg_open.get(sym), 1.0 if e >= 0 else -1.0),
+            "price": price, "chg": q["change"] if q["change"] is not None else np.nan, "day": q["day"] if q["day"] is not None else np.nan, "value": q["value"],
+            "weight": q["value"] / live["value"] if live["value"] > 0 else np.nan,
+            "since": C.since_purchase(q["price"] * q["scale"], avg_open.get(sym), 1.0 if e >= 0 else -1.0),
             "off_high": C.off_high(hist, q["price"]), "when": _when(q), "session": q["session"]})
     t = pd.DataFrame(rows)
     sort = p.str("sort", "weight", [s[0] for s in SORTS])
     t = (t.sort_values("chg", ascending=False) if sort == "change" else t.sort_values("since", ascending=False) if sort == "since"
          else t.reindex(t["weight"].abs().sort_values(ascending=False).index))
 
-    ch = t.set_index("name")["chg"].dropna()
+    quoted = t[t["session"].isin(["pre", "post"])] if t["session"].isin(["pre", "post"]).any() else t     # poza sesją tylko akcje z USA
+    ch = quoted.set_index("name")["chg"].dropna()
     up = int((ch > 0).sum())
     sessions = set(t["session"].dropna())
     when = ("Przed sesją w USA" if "pre" in sessions else "Po sesji w USA" if "post" in sessions
             else "Dziś" if "regular" in sessions else "Na ostatniej sesji")
-    lead = (f"{when} {_plural(up, 'rośnie', 'rosną', 'rośnie')} {up} z {len(ch)} pozycji. Portfel zmienia się o "
-            f"{B.f_pln_signed(live['change'])} ({B.f_pct(live['change_pct'], 2, sign=True)}).")
+    lead = (f"{when} {_plural(up, 'rośnie', 'rosną', 'rośnie')} {up} z {len(ch)} {'notowanych ' if len(quoted) < len(t) else ''}pozycji. "
+            f"Portfel zmienia się o {B.f_pln_signed(live['change'])} ({B.f_pct(live['change_pct'], 2, sign=True)}).")
+    if not len(ch):
+        lead = "Dla otwartych pozycji nie ma teraz notowań."
     sub = (f"Najmocniej w górę: {ch.idxmax()} {B.f_pct(ch.max(), 1, sign=True)}. "
            f"Najmocniej w dół: {ch.idxmin()} {B.f_pct(ch.min(), 1, sign=True)}.") if len(ch) > 1 else None
 
     blocks = [
         B.statement(lead, sub),
         B.controls([B.control("sort", "segmented", "Kolejność", sort, SORTS)]),
-        B.holdings([{"name": r["name"], "sub": f"{r['price']} · {r['when']}", "value": r["value"], "share": r["weight"],
+        B.holdings([{"name": r["name"], "sub": ("Nominał · " if r["cls"] == CLASS_PL["CFD"] else "") + (f"{r['price']} · " if r["price"] != "–" else "") + r["when"], "value": r["value"], "share": r["weight"],
                      "change": r["since"] if sort == "since" else r["chg"], "to": B.position_link(r["sym"])}
                     for r in t.to_dict("records")], "Twoje pozycje", {"label": "Dodaj pozycję spoza XTB", "to": "companies/manual"}),
         B.section("Pełna tabela", [
@@ -161,21 +184,22 @@ def companies_list(ctx, p) -> dict:
                         ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")], "Pozycje",
                     "Dzień (kwota) uwzględnia zmianę ceny i kursu waluty. Od zakupu = cena wobec średniej ceny otwarcia, bez walut, "
                     "dywidend i prowizji. Dla CFD wartość to nominał pozycji.", limit=25)], open_=False),
-    ]
+    ] + closed
     if missing:
         names = sorted(missing)
-        blocks.append(B.note("Bez bieżącego notowania (pokazuję ostatnie zamknięcie z historii): " + ", ".join(names[:8])
+        blocks.append(B.note("Bez bieżącego notowania (pokazuję ostatnią znaną cenę): " + ", ".join(names[:8])
                              + (" i inne" if len(names) > 8 else "") + "."))
     blocks.append(B.note(f"Źródło: {live['source']}, odświeżane co 5 minut; ceny mogą być opóźnione o kilkanaście minut. Akcje i ETF-y "
-                         "z USA mają też ceny sprzed sesji (od 10:00) i po sesji (do 2:00 czasu polskiego). Skład pochodzi z raportu "
-                         f"XTB z {(ctx.report_date or pf.as_of):%d.%m.%Y}" + (" i z pozycji dodanych ręcznie." if ctx.manual else ".")))
+                         "z USA mają też ceny sprzed sesji (od 10:00) i po sesji (do 2:00 czasu polskiego). "
+                         + (f"Skład pochodzi z raportu XTB z {(ctx.report_date or pf.as_of):%d.%m.%Y}" + (" i z pozycji dodanych ręcznie." if ctx.manual else ".")
+                            if ctx.export_raw is not None and ctx.export_raw.as_of is not None else "Skład to pozycje dodane ręcznie.")))
     return {"title": "Lista", "blocks": blocks}
 
 
 def events(ctx, p) -> dict:
     """Pozycje / Wydarzenia: najbliższe raporty, dywidendy i wiadomości o spółkach z portfela."""
     pf, equity, items = _held(ctx)
-    if not items or equity <= 0:
+    if not items:
         return {"title": "Wydarzenia", "blocks": [B.statement(EMPTY, "Tu pojawią się terminy raportów i dywidend Twoich spółek.")]}
     companies = [(s, r) for s, r in items if _is_company(s, r)]
     if not companies:

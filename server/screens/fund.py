@@ -46,7 +46,7 @@ def tearsheet(ctx, p) -> dict:
                 "Obsunięcie od szczytu", "Mierzone stopą zwrotu, więc wpłaty i wypłaty nie mają na nie wpływu. Przybliża się razem z wykresem wartości."),
         B.metrics([
             B.metric("Stopa zwrotu (TWR)", s["total_return"], "pct", sign=True),
-            B.metric("CAGR", s["cagr"], "pct", sign=True),
+            B.cagr(s["cagr"], pf.dates),
             B.metric("MWR / XIRR", s["xirr"], "pct", sign=True),
             B.metric("Zmienność", s["volatility"], "pct"),
             B.metric("Sharpe", s["sharpe"], "num", digits=2),

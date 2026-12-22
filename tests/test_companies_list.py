@@ -170,7 +170,7 @@ def test_list_falls_back_to_last_close_when_quotes_fail(monkeypatch):
     check_blocks(out["blocks"], {})
     assert len(_table(out, "Twoje pozycje")["rows"]) == 13                               # lista działa bez bieżących notowań
     notes = " ".join(b["text"] for b in out["blocks"] if b["kind"] == "note")
-    assert "ostatnie zamknięcie" in notes
+    assert "ostatnią znaną cenę" in notes
     # awaria źródła nie może wyglądać jak brak zapowiedzianych raportów
     ev = strict_json(c.get(f"/api/session/{sid}/screen/companies-events"))
     assert ev["blocks"][0]["text"].startswith("Źródło nie podało teraz") and "nie brak wydarzeń" in ev["blocks"][0]["sub"].replace("a\u00a0nie", "nie").replace("\u00a0", " ")

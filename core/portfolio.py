@@ -44,6 +44,7 @@ class Portfolio:
     cash_by_currency: pd.DataFrame | None = None   # saldo gotówki per waluta rachunku, wyrażone w walucie bazowej
     base: str = "PLN"                              # waluta bazowa (wszystkie kwoty w obiekcie są w niej wyrażone)
     cash_fx_pnl: pd.DataFrame | None = None        # dzienny wynik z przeliczenia gotówki per waluta (już w wyniku)
+    cfd_result: dict = field(default_factory=dict)  # (symbol, waluta) -> otwarty wynik CFD w walucie bazowej na ostatni dzień
 
     @property
     def symbols(self) -> list[str]:
@@ -257,6 +258,7 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
     mv_val = np.zeros((n, m))        # to samo, ale tylko pozycje wyceniane wzorem cena x ilość
     cost_val = np.zeros((n, m))
     upl_direct = np.zeros((n, m))    # wynik CFD wprost z raportu, już w walucie bazowej
+    cfd_result: dict[tuple[str, str], float] = {}      # od kursu zależy tylko wynik CFD, nie nominał
     rescaled: set[str] = set()
     for p in pos.itertuples(index=False):
         i0 = day_idx(p.open_time)
@@ -288,7 +290,11 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
         path = series[i0:last + 1] * k
         mv[i0:last + 1, j] += sgn * p.volume * path
         if direct:
-            upl_direct[i0:last + 1, j] += p.gross * (path - p.open_price) / move * acct_rate(str(p.ccy))[i0:last + 1]
+            part = p.gross * (path - p.open_price) / move * acct_rate(str(p.ccy))[i0:last + 1]
+            upl_direct[i0:last + 1, j] += part
+            if last == n - 1:
+                key = (p.symbol, str(p.ccy))
+                cfd_result[key] = cfd_result.get(key, 0.0) + float(part[-1])
         else:
             mv_val[i0:last + 1, j] += sgn * p.volume * path
             cost_val[i0:last + 1, j] += sgn * p.volume * p.open_price
@@ -302,6 +308,11 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
     nominal = mv * mult * fxv
     upl = (mv_val - cost_val) * mult * fxv + upl_direct
     value = np.where(is_cfd, upl, nominal) if m else np.zeros((n, 0))
+    for j, s in enumerate(symbols):
+        own = float(upl[-1, j] - upl_direct[-1, j]) if is_cfd[j] else 0.0
+        if abs(own) > 1e-9:
+            key = (s, str(cur[j]))
+            cfd_result[key] = cfd_result.get(key, 0.0) + own
 
     # gotówka i przepływy: saldo prowadzone w walucie każdego rachunku, wyceniane dziennym kursem do waluty bazowej
     has_ccy = "currency" in cash.columns
@@ -383,5 +394,5 @@ def reconstruct(closed: pd.DataFrame, open_: pd.DataFrame, cash: pd.DataFrame, m
         returns=pd.Series(ret, index=dates, name="portfolio"),
         pnl=pnl, meta=meta, cash_by_symbol=frame(by_symbol), warnings=warnings,
         cash_by_currency=pd.DataFrame(cash_ccy, index=dates), base=base,
-        cash_fx_pnl=pd.DataFrame(cash_fx, index=dates),
+        cash_fx_pnl=pd.DataFrame(cash_fx, index=dates), cfd_result=cfd_result,
     )

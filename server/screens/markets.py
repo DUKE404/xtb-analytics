@@ -296,7 +296,7 @@ def quotes(ctx, p) -> dict:
         last = max(prices[k].index[-1] for k in idx)
         df = pd.DataFrame({INSTRUMENTS[k][0]: prices[k] for k in idx}).loc[last - pd.DateOffset(years=1):].ffill().dropna(how="all")
         if len(df) >= 2:
-            blocks.insert(2, B.chart(B.line(df, "num", 1, rebase=True, delta="rel", colors={"S&P 500": 3, "Nasdaq 100": 2, "WIG20": 1}),
+            blocks.insert(2, B.chart(B.line(df, "num", 1, rebase=True, delta="rel", colors={"S&P 500": 3, "Nasdaq 100": 2, "WIG20": 1, "Euro Stoxx 50": 0, "DAX": 4, "Nikkei 225": 6}),
                                      "Indeksy w ostatnich 12 miesiącach",
                                      "Wszystkie linie startują od 100 na początku widocznego okna - widać, który rynek rósł szybciej. "
                                      "W walutach notowania."))

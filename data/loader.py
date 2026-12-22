@@ -349,7 +349,8 @@ def build_portfolio(export: XTBExport, mapping: pd.DataFrame, market: MarketBund
     `as_of` późniejsze niż data raportu = wycena „na dziś”: skład i gotówka z raportu, ceny i kursy do `as_of`.
     """
     acc = export.currency if export.currency and export.currency != "MIX" else market.base
-    end = export.as_of if as_of is None or export.as_of is None else max(pd.Timestamp(as_of), pd.Timestamp(export.as_of))
+    known = [pd.Timestamp(d) for d in (as_of, export.as_of) if d is not None]
+    end = max(known) if known else None
     pf = reconstruct(export.closed, export.open, export.cash, mapping.set_index("symbol"),
                      market.prices, market.fx, as_of=end, account_currency=acc, base=market.base,
                      report_date=export.as_of)

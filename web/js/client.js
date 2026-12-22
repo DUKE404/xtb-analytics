@@ -118,8 +118,8 @@ export function loginView(onDone) {
         + "więc bez hasła i bez kodu nikt - także administrator - nie przywróci do nich dostępu."));
     }
     if (!status.persistent) {
-      notes.push(el("p", { class: "note warn" }, `Baza kont jest tymczasowa (${status.storage}): po restarcie serwera konta i zapisane portfele znikną. `
-        + "Administrator powinien ustawić DATABASE_URL (darmowa baza Neon) - instrukcja w README."));
+      notes.push(el("p", { class: "note warn" }, "Ta instalacja nie ma jeszcze stałej bazy: po restarcie serwera konta i zapisane portfele znikną. "
+        + "Osoba, która ją prowadzi, powinna podłączyć bazę danych."));
     }
     const form = el("form", { class: "login-form", novalidate: "" }, ...head, ...parts, btn, msg, ...notes);
     if (!first) {
@@ -189,8 +189,8 @@ function recoverForm(back, onDone) {
     el("details", { class: "section" }, el("summary", {}, "Nie mam kodu albo nie pamiętam loginu"),
       el("div", { class: "section-body" }, el("ul", { class: "bullets" },
         el("li", {}, "Login widzi administrator tej instalacji: Dane i ustawienia → Ustawienia → Zaproszenia i konta."),
-        el("li", {}, "Bez hasła i bez kodu sejfu nie da się otworzyć. Administrator może usunąć konto i wysłać nowe zaproszenie, a pliki wyeksportujesz ponownie z xStation."),
-        el("li", {}, "Jeśli jesteś jedynym administratorem, opis postępowania znajdziesz w README, w części „Utracone hasło”.")))), cancel);
+        el("li", {}, "Bez hasła i bez kodu zapisanych plików nie da się odczytać. Administrator może usunąć konto i wysłać nowe zaproszenie, a pliki wyeksportujesz ponownie z xStation."),
+        el("li", {}, "Gdy tylko Ty prowadzisz tę instalację, sposób założenia konta od nowa opisuje dokumentacja projektu, część „Utracone hasło bez kodu”.")))), cancel);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fail = (text) => msg.replaceChildren(el("p", { class: "note warn" }, text));
@@ -199,7 +199,7 @@ function recoverForm(back, onDone) {
     if (pass.input.value !== repeat.input.value) return fail("Hasła się różnią.");
     msg.replaceChildren();
     btn.disabled = true;
-    btn.textContent = "Odszyfrowuję sejf…";
+    btn.textContent = "Odszyfrowuję dane…";
     try {
       const password = pass.input.value;
       await api.recover(user.input.value, code.input.value, password);

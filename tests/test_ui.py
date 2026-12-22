@@ -205,7 +205,7 @@ def test_bottom_bar_and_moved_addresses(page, base_url):
     assert labels == ["Przegląd", "Pozycje", "Wyniki", "Ryzyko", "Więcej"]
     page.locator("#tabs button", has_text="Pozycje").tap()
     wait_ready(page)
-    assert page.inner_text("#bar-title") == "Pozycje" and page.locator(".holding").count() == 13
+    assert page.inner_text("#bar-title") == "Pozycje" and page.locator(".screen > .blk-holdings .holding").count() == 13
     assert not page.locator("#viewbar").is_visible()                            # lista jest „na dziś”, bez paska okresu
     # stare adresy (zakładki w przeglądarce, skróty) trafiają w nowe miejsca
     for old, title, sub in (("#/fund/fund-longshort", "Ryzyko", "Long / short"), ("#/fund", "Wyniki", "Statystyki"),
@@ -585,7 +585,7 @@ def test_desktop_layout_has_sidebar_and_tiles(desktop):
     page.locator("#tabs button", has_text="Pozycje").click()
     wait_ready(page)
     assert page.inner_text("#bar-title") == "Pozycje" and "rośnie" in page.inner_text(".statement").replace("rosną", "rośnie")
-    assert page.locator(".holding").count() == 13
+    assert page.locator(".screen > .blk-holdings .holding").count() == 13
     assert page.locator(".holding .pos").count() >= 1 and page.locator(".holding .neg").count() >= 1      # zmiany na zielono i czerwono
     shot(page, "d5-companies-list")
     page.locator("#subnav button", has_text="Wycena").click()
@@ -676,7 +676,7 @@ def test_companies_list_on_phone(page, base_url):
     assert page.inner_text("#bar-title") == "Pozycje"
     assert page.locator("#subnav button[aria-current='page']").inner_text() == "Lista"
     assert "Przed sesją w\u00a0USA" in page.inner_text(".statement")
-    assert page.locator(".holding").count() == 13
+    assert page.locator(".screen > .blk-holdings .holding").count() == 13
     plus = page.locator(".holding .pos").first.inner_text()
     assert plus.startswith("+")                                                  # znak, nie tylko kolor
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -1306,3 +1306,49 @@ def test_manual_account_leads_to_positions_and_removal_can_be_undone(page, base_
     page.locator(".note.undo button").tap()
     page.wait_for_selector(".manual-list .map-row", timeout=60000)
     assert not page.errors, page.errors
+
+
+def test_quote_time_is_the_same_on_overview_and_list(page, base_url):
+    """Obie godziny są w czasie polskim, niezależnie od strefy ustawionej w telefonie."""
+    page.wait_for_selector(".blk-live:not(.is-loading) .session-pill", timeout=30000)
+    pill = page.inner_text(".session-pill").split()[-1]
+    page.goto(base_url + "/#/companies")
+    wait_ready(page)
+    assert pill in page.locator(".holding", has_text="Apple").inner_text()
+
+
+def test_seen_screens_stay_available_when_network_drops_mid_session(page, base_url):
+    page.wait_for_selector(".blk-live:not(.is-loading)", timeout=30000)
+    page.goto(base_url + "/#/companies")
+    wait_ready(page)
+    page.wait_for_timeout(600)
+    page.route("**/api/session/**", lambda r: r.abort())
+    page.locator("#tabs button", has_text="Przegląd").tap()
+    page.wait_for_selector(".live-value", timeout=20000)
+    page.locator("#sync").wait_for()
+    assert "Brak połączenia" in page.inner_text("#sync") and "dane z" in page.inner_text("#sync")
+    page.unroute("**/api/session/**")
+    page.locator("#sync button").tap()
+    page.wait_for_function("document.querySelector('#sync').hidden", timeout=30000)
+
+
+def test_overview_positions_match_the_list(page, base_url):
+    page.wait_for_selector(".blk-live:not(.is-loading)", timeout=30000)
+    here = page.locator(".holding", has_text="Microsoft").locator(".h-value").inner_text()
+    page.goto(base_url + "/#/companies")
+    wait_ready(page)
+    assert page.locator(".holding", has_text="Microsoft").locator(".h-value").inner_text() == here
+
+
+def test_key_tables_fit_small_phone(page, base_url):
+    page.set_viewport_size({"width": 320, "height": 640})
+    page.reload()
+    wait_ready(page)
+    fits = "(t) => [...document.querySelectorAll('.blk-table')].filter(b => b.innerText.includes(t)).map(b => { const w = b.querySelector('.table-wrap'); return w.scrollWidth - w.clientWidth; })[0]"
+    assert page.evaluate(fits, "Wynik w okresach") <= 1
+    page.set_viewport_size({"width": 390, "height": 844})
+    for sym in ("AAPL.US", "US500"):
+        page.goto(f"{base_url}/#/companies/position/{sym}")
+        page.wait_for_function("(s) => document.querySelector('main').dataset.screen === 'position/' + s", arg=sym)
+        wait_ready(page)
+        assert page.evaluate(fits, "Transakcje, ceny") <= 1, sym

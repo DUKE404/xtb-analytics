@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from core import attribution, dividends, risk
-from core.companies import avg_open_price
+from core import attribution, risk
+from core.companies import avg_open_price, offset_symbols, since_purchase
 from core.position import trades
 from server import blocks as B
 from server.widget import live_value
@@ -19,9 +19,8 @@ def _qty(x: float) -> str:
 
 def _risk_share(ctx, sym: str) -> float:
     """Udział pozycji w wahaniach całego portfela (NaN, gdy za mało notowań)."""
-    pf = ctx.pf_full or ctx.pf
     try:
-        r, exp, _ = risk.risk_inputs(pf.current_exposure(), ctx.market.asset_returns(pf.meta).loc[:pf.as_of])
+        r, exp, _ = ctx.risk_inputs_full()
         return float(risk.risk_contributions(exp, risk.covariance(r))["risk_share"].get(sym, np.nan))
     except Exception:                                   # za krótka historia: karta działa bez tej liczby
         return float("nan")
@@ -42,7 +41,7 @@ def position(ctx, p) -> dict:
     now = next((x for x in live["positions"] if x["symbol"] == sym), None)
     att = ctx.memo("attribution_full", lambda: attribution.decompose(pf, export.cash)).loc[sym]
     tr = trades(export.open, export.closed, sym)
-    pay = dividends.payments(export.cash)
+    pay = ctx.dividends()
     pay = pay[pay["symbol"] == sym]
     pnl = float(att["pnl"])
     verb = "zarobiła" if pnl >= 0 else "straciła"
@@ -50,25 +49,34 @@ def position(ctx, p) -> dict:
 
     if abs(held) > 1e-12 and now:
         share = now["value"] / live["value"] if live["value"] else np.nan
-        lead = f"{'Nominał' if is_cfd else 'Pozycja'} {B.f_pln(abs(now['value']))} to {B.f_pct(abs(share), 1)} portfela."
+        lead = (f"Nominał pozycji to {B.f_pln(abs(now['value']))}, czyli {B.f_pct(abs(share), 0)} Twojego kapitału." if is_cfd
+                else f"Pozycja {B.f_pln(abs(now['value']))} to {B.f_pct(abs(share), 1)} portfela.")
         sub = f"{'Pozycja krótka. ' if held < 0 else ''}Od pierwszej transakcji {verb} {B.f_pln(abs(pnl))}, licząc z walutą i dywidendami."
     elif abs(held) > 1e-12:
         lead, sub = f"Masz {_qty(abs(held))} {unit}, ale brakuje notowań tej pozycji.", "Uzupełnij ticker w Dane i ustawienia → Tickery."
+    elif sym in offset_symbols(ctx.export_raw.open, pf.qty.iloc[-1]):
+        lead = "Kupno i sprzedaż tej samej wielkości znoszą się nawzajem."
+        sub = f"Obie strony są nadal otwarte. Do tej pory pozycja {verb} {B.f_pln(abs(pnl))}, licząc z walutą i kosztami."
     else:
         lead, sub = f"Pozycja zamknięta. {verb.capitalize()} {B.f_pln(abs(pnl))}, licząc z walutą i dywidendami.", None
     blocks = [B.statement(lead, sub)]
 
     avg = avg_open_price(ctx.export_raw.open).get(sym, np.nan)
     if abs(held) > 1e-12:
-        px = now["price"] if now else np.nan
-        ch = (px / avg - 1) * (1 if held > 0 else -1) if avg == avg and avg > 0 and px == px else np.nan
+        px, scale = (now["price"], now["scale"]) if now else (np.nan, 1.0)
+        ch = since_purchase(px * scale, avg, held)
+        rescaled = abs(np.log(scale)) > 0.25            # split albo pensy: średnią podaję w skali dzisiejszych notowań
+        avg = avg / scale if rescaled else avg
         items = [
             B.metric("Cena teraz", f"{B.f_num(px, 2)} {cur}" if px == px else None, "text",
                      "Ostatnie notowanie; dla akcji i ETF-ów z USA także sprzed sesji i po sesji.",
-                     note=f"{B.f_pct(now['change'], 2, sign=True)} od poprzedniego zamknięcia" if now and now["change"] is not None else None),
-            B.metric("Średnia cena zakupu", f"{B.f_num(avg, 2)} {cur}" if avg == avg else None, "text",
-                     "Średnia cena otwarcia posiadanych sztuk, ważona liczbą sztuk.",
-                     note=f"cena {B.f_pct(ch, 1, sign=True)} od zakupu" if ch == ch else None),
+                     note=None if not now else f"{B.f_pct(now['change'], 2, sign=True)} od poprzedniego zamknięcia" if now["change"] is not None
+                     else "bez notowań, cena z raportu"),
+            B.metric("Średnia cena otwarcia" if is_cfd else "Średnia cena zakupu", f"{B.f_num(avg, 2)} {cur}" if avg == avg else None, "text",
+                     "Średnia cena otwarcia posiadanych sztuk, ważona liczbą sztuk. Wynik od otwarcia liczę z samej ceny, bez waluty "
+                     "i kosztów; na krótkiej pozycji spadek ceny to zysk."
+                     + (" Notowania są w innej skali niż transakcje (np. po splicie), więc średnia jest przeliczona." if rescaled else ""),
+                     note=f"{B.f_pct(ch, 1, sign=True)} od {'otwarcia' if is_cfd else 'zakupu'}" if ch == ch else None),
             B.metric("Liczba lotów" if is_cfd else "Liczba sztuk", _qty(abs(held)), "text", "Ile instrumentu masz teraz na wszystkich rachunkach."),
         ]
         rs = _risk_share(ctx, sym)
@@ -77,14 +85,17 @@ def position(ctx, p) -> dict:
                                   "w wartości = pozycja waha się mocniej niż reszta albo razem z nią.", digits=1))
         blocks.append(B.metrics(items, "Teraz"))
 
+    costs = export.cash[(export.cash["symbol"] == sym) & export.cash["kind"].isin(["SWAP", "COMMISSION"])]
+    fees = float(costs["amount"].sum())
     parts = [B.metric("Wynik razem", pnl, "pln", "Suma poniższych składników od pierwszej transakcji: otwarte i zamknięte sztuki.", sign=True),
              B.metric("Zmiany ceny", float(att["price_effect"]), "pln", "Wynik z samych zmian ceny, przy kursie waluty z poprzedniego dnia.", sign=True)]
     if cur != pf.base:
         parts.append(B.metric(f"Kurs {cur}", float(att["fx_effect"]), "pln", f"Ile dodała albo zabrała zmiana kursu {cur} do {pf.base}.", sign=True))
     if len(pay):
         parts.append(B.metric("Dywidendy netto", float(att["income"]), "pln", "Wypłacone dywidendy po podatku u źródła.", sign=True))
-    parts.append(B.metric("Koszty i pozostałe", float(att["other"]), "pln", "Swapy, prowizje, przewalutowanie i różnica między ceną transakcji "
-                          "a zamknięciem dnia.", sign=True))
+    parts.append(B.metric("Koszty i ceny transakcji", float(att["other"]), "pln", "Swapy, prowizje i przewalutowanie oraz różnica między ceną, po której "
+                          "była transakcja, a zamknięciem tego dnia. Przy CFD na indeksy to drugie bywa większe niż koszty.", sign=True,
+                          note=f"w tym swapy i prowizje {B.f_pln_signed(fees)}" if abs(fees) >= 0.5 else None))
     blocks.append(B.metrics(parts, "Skąd wziął się wynik"))
 
     if sym in ctx.market.prices.columns and len(tr):
@@ -103,7 +114,7 @@ def position(ctx, p) -> dict:
     if len(tr):
         t = tr.iloc[::-1].assign(date=lambda d: d["time"].dt.strftime("%d.%m.%Y"), what=lambda d: d["side"].map(SIDE),
                                  q=lambda d: d["qty"].map(_qty), px=lambda d: d["price"].map(lambda x: B.f_num(x, 2)))
-        cols = [("date", "Data", "text"), ("what", "Transakcja", "text"), ("q", "Ile", "text"), ("px", "Cena", "text")]
+        cols = [("date", "Data", "text"), ("what", "Typ", "text"), ("q", "Ile", "text"), ("px", "Cena", "text")]
         if t["result"].notna().any():
             cols.append(("result", "Wynik", "pln", 0, True))
         blocks.append(B.table(t, cols, f"Transakcje, ceny w {cur}", "Wynik zamknięcia pochodzi z raportu XTB." if len(cols) > 4 else None, limit=10))

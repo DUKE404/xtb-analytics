@@ -4,14 +4,15 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from core import cfd, dividends
+from core import cfd
+from core import companies as C
 from core import performance as perf
 from core import risk
 from server import blocks as B
 
 
 def _var95(ctx) -> float:
-    r, exp, _ = ctx.risk_inputs()
+    r, exp, _ = ctx.risk_inputs_full()
     if not len(exp) or len(r) < 30:
         return float("nan")
     return risk.var_historical(risk.pnl_series(r, exp), 0.95)
@@ -43,16 +44,20 @@ def _attention(ctx, p, pf) -> list[dict]:
     """Co wymaga uwagi - same fakty z danych, najwyżej cztery, od najważniejszych. Bez rekomendacji."""
     out = []
     report = ctx.report_date
-    if not ctx.is_demo and report is not None:
+    if not ctx.is_demo and report is not None and ctx.export_raw.as_of is not None:
         age = int((pd.Timestamp.today().normalize() - report).days)
         if age > 14:
             out.append({"title": f"Eksport z XTB ma {age} dni", "to": "import/import", "tone": "warn",
                         "text": "Późniejszych transakcji, wpłat i dywidend tu nie ma. Wgraj nowy plik."})
     unmapped = [s for s in ctx.mapping.loc[(ctx.mapping["yf_ticker"] == "") & (ctx.mapping["stooq_ticker"] == ""), "symbol"]
                 if s in pf.qty.columns and abs(pf.qty[s].iloc[-1]) > 1e-12]
+    silent = [s for s in pf.current_exposure().index if s not in unmapped and s not in ctx.market.prices.columns]
     if unmapped:
         out.append({"title": "Pozycje bez notowań: " + ", ".join(unmapped[:3]), "to": "import/mapping", "tone": "warn",
-                    "text": "Liczę je po cenie zakupu. Uzupełnij ticker, żeby wycena była prawdziwa."})
+                    "text": "Liczę je po cenie z raportu. Uzupełnij ticker, żeby wycena była prawdziwa."})
+    if silent:
+        out.append({"title": "Źródło nie podało notowań: " + ", ".join(silent[:3]), "to": "import/mapping", "tone": "warn",
+                    "text": "Liczę je po cenie z raportu. Jeśli to się powtarza, sprawdź ticker."})
     if ctx.has_cfd and not ctx.exclude_cfd:
         dist = cfd.leverage_summary(pf, ctx.export_full().open)["distance_to_stop_out"]
         if dist == dist and dist < 0.15:
@@ -71,7 +76,7 @@ def _attention(ctx, p, pf) -> list[dict]:
         elif now >= -1e-12:
             out.append({"title": "Portfel na najwyższym poziomie w historii", "to": "perf/perf-summary", "tone": "good",
                         "text": "Mierzone stopą zwrotu, więc wpłaty nie mają na to wpływu."})
-    pay = dividends.payments(ctx.export_full().cash)
+    pay = ctx.dividends()
     recent = pay[pay["day"] > pf.as_of - pd.Timedelta(days=30)]
     if len(recent) and recent["net"].sum() > 0:
         out.append({"title": f"Dywidendy z ostatnich 30 dni: {B.f_pln(recent['net'].sum())} netto", "to": "perf/perf-dividends", "tone": "good",
@@ -112,17 +117,20 @@ def overview(ctx, p) -> dict:
     exp = pf.current_exposure()
     if len(exp):
         top = exp.reindex(exp.abs().sort_values(ascending=False).index)
-        cls = {"STOCK": "Akcja", "ETF": "ETF", "CFD": "CFD"}
+        cls = {"STOCK": "Akcja", "ETF": "ETF", "CFD": "CFD, nominał"}
         blocks.append(B.holdings([
-            {"name": str(pf.meta["name"].get(s, s)), "sub": cls.get(pf.meta["asset_class"].get(s), ""), "value": float(e),
+            {"name": str(pf.meta["name"].get(s, s)), "sub": cls.get(pf.meta["asset_class"].get(s), ""), "value": float(e), "symbol": s,
+             "unit": "kapitału" if pf.meta["asset_class"].get(s) == "CFD" else "portfela",
              "share": float(e) / equity if equity > 0 else None, "change": None, "to": B.position_link(s)}
             for s, e in top.head(5).items()], "Największe pozycje",
             {"label": f"Wszystkie pozycje ({len(top)})", "to": "companies/companies-list"}))
     else:
-        blocks.append(B.note("Portfel jest obecnie w całości w gotówce."))
+        offset = C.offset_symbols(ctx.export_raw.open, pf.qty.iloc[-1])
+        blocks.append(B.note("Otwarte pozycje znoszą się nawzajem (kupno i sprzedaż tej samej wielkości): " + ", ".join(offset) + "."
+                             if offset else "Portfel jest obecnie w całości w gotówce."))
     blocks.append(B.metrics([
         B.metric("Stopa zwrotu (TWR)", s["total_return"], "pct", sign=True),
-        B.metric("CAGR", s["cagr"], "pct", sign=True),
+        B.cagr(s["cagr"], pf.dates),
         B.metric("Max drawdown", s["max_drawdown"], "pct"),
         B.metric("Sharpe", s["sharpe"], "num"),
         B.metric("VaR 95% na 1 dzień", var95, "pln", tip="VaR",

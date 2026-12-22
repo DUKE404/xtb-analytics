@@ -46,19 +46,30 @@ def monthly(pay: pd.DataFrame, as_of, months: int = 12) -> pd.Series:
     return pay.groupby(pay["day"].dt.to_period("M"))["net"].sum().reindex(idx, fill_value=0.0)
 
 
-def forecast(pay: pd.DataFrame, qty_now: pd.Series, qty_hist: pd.DataFrame, as_of) -> pd.Series:
+def _entitled(r, hist: pd.Series, fx: pd.DataFrame | None) -> float:
+    """Liczba sztuk, za które przyszła wypłata: z kwoty na akcję z komentarza XTB, a bez niej największy stan z 45 dni
+    przed wypłatą (dzień prawa do dywidendy nie jest znany; większa liczba = ostrożniejszy szacunek)."""
+    near = hist.loc[r.day - pd.Timedelta(days=45):r.day]
+    most = float(near.max()) if len(near) else 0.0
+    if r.per_share and fx is not None and r.ccy in fx.columns:
+        rate = fx[r.ccy].dropna().loc[:r.day]
+        if len(rate):
+            q = r.gross / (r.per_share * float(rate.iloc[-1]))
+            if 0 < q <= most * 1.1:
+                return q
+    return most
+
+
+def forecast(pay: pd.DataFrame, qty_now: pd.Series, qty_hist: pd.DataFrame, as_of, fx: pd.DataFrame | None = None) -> pd.Series:
     """Szacunek netto na 12 miesięcy per instrument: wypłaty z ostatniego roku przeliczone na dzisiejszą liczbę sztuk.
 
-    Zakłada tę samą dywidendę na akcję, ten sam podatek i kurs z dnia wypłaty. Liczbę sztuk uprawnionych do wypłaty
-    bierze sprzed 3 tygodni (dzień prawa do dywidendy wypada przed wypłatą), a gdy jej brak - z dnia wypłaty."""
+    Zakłada tę samą dywidendę na akcję, ten sam podatek i kurs z dnia wypłaty. `fx`: kursy do waluty kwot w `pay`."""
     out: dict[str, float] = {}
     for r in last_12m(pay, as_of).itertuples(index=False):
         now = float(qty_now.get(r.symbol, 0.0))
         if now <= 0 or r.symbol not in qty_hist.columns or r.net <= 0:
             continue
-        hist = qty_hist[r.symbol]
-        then = [float(h.iloc[-1]) for h in (hist.loc[:r.day - pd.Timedelta(days=21)], hist.loc[:r.day]) if len(h)]
-        base = next((q for q in then if q > 1e-9), 0.0)
-        if base > 0:
+        base = _entitled(r, qty_hist[r.symbol], fx)
+        if base > 1e-9:
             out[r.symbol] = out.get(r.symbol, 0.0) + r.net * now / base
     return pd.Series(out, dtype=float).sort_values(ascending=False)

@@ -117,6 +117,22 @@ class Ctx:
         """Eksport z całej historii w walucie wyświetlania (`export` bywa przycięty do okresu analizy)."""
         return self.memo("export_full", lambda: convert_export(self.export_raw, self.market.fx, self.market.base))
 
+    def dividends(self) -> pd.DataFrame:
+        """Wypłaty dywidend z całej historii (core/dividends.py); w widoku bez CFD bez wyrównań dywidend od CFD."""
+        def build():
+            from core.dividends import payments
+            pay = payments(self.export_full().cash)
+            return pay[~pay["symbol"].isin(cfd_symbols(self.mapping))].reset_index(drop=True) if self.exclude_cfd else pay
+        return self.memo("dividends", build)
+
+    def risk_inputs_full(self) -> tuple:
+        """To samo co `risk_inputs`, ale „na dziś”, bez względu na okres analizy (Przegląd, karta pozycji)."""
+        def build():
+            from core.risk import risk_inputs
+            pf = self.pf_full or self.pf
+            return risk_inputs(pf.current_exposure(), self.market.asset_returns(pf.meta).loc[:pf.as_of])
+        return self.memo("risk_inputs_full", build)
+
     def asset_returns(self) -> pd.DataFrame:
         return self.memo("asset_returns", lambda: self.market.asset_returns(self.pf.meta).loc[:self.pf.as_of])
 
@@ -164,7 +180,10 @@ def build_context(files: list[tuple[str, bytes]] | None, overrides: pd.DataFrame
     provider = provider or make_provider(is_demo)
     if today is None and not is_demo and not getattr(provider, "is_synthetic", False):
         today = pd.Timestamp.today()
-    val = valuation_date(raw.as_of, today) if raw.as_of is not None else None
+    if raw.as_of is not None:
+        val = valuation_date(raw.as_of, today)
+    else:                                              # same pozycje ręczne nie mają daty raportu: wycena idzie do dziś
+        val = valuation_date(today, today) if today is not None else None
     market = load_market(raw, mapping, provider, as_of=val, base=base)
     has_cfd = bool(cfd_symbols(mapping) & set(raw.symbols))
     exclude_cfd = bool(exclude_cfd and has_cfd)

@@ -11,8 +11,9 @@ Format (jedna linia, do 500 znaków):
 - FX: kursy z dnia składu (waluta bazowa za 1 jednostkę),
 - pozycja: ticker Yahoo * mnożnik [* waluta] @ cena z dnia składu. Wartość pozycji = mnożnik x cena x kurs.
 
-Dla CFD mnożnik daje nominał - zmiana nominału to zmiana wyniku, a stała część trafia do K. Wartość widżetu
-w dniu składu jest więc równa wartości portfela w aplikacji.
+Dla CFD mnożnik daje nominał po kursie z dnia składu - zmiana nominału to zmiana wyniku, a stała część trafia do K.
+Od kursu waluty zależy tylko wynik CFD (nie nominał): razem z gotówką w tej walucie jest osobną nogą na kursie.
+Wartość widżetu w dniu składu jest więc równa wartości portfela w aplikacji.
 """
 from __future__ import annotations
 
@@ -66,6 +67,16 @@ def portfolio_legs(ctx) -> dict:
     qty = pf.qty.iloc[last]
     rates: dict[str, float] = {}
     legs = []
+    by_ccy: dict[str, float] = {}                      # gotówka i otwarty wynik CFD w obcych walutach (w walucie bazowej)
+    results: dict[str, dict[str, float]] = {}
+
+    def rate_of(c: str) -> float:
+        if c not in rates:
+            s = ctx.market.fx[c].dropna().loc[:pf.as_of] if c in ctx.market.fx.columns else pd.Series(dtype=float)
+            if not len(s):
+                return float("nan")
+            rates[c] = float(s.iloc[-1])
+        return rates[c]
     for sym, e in exposure.items():
         if abs(float(qty.get(sym, 0.0))) < 1e-12:
             continue
@@ -83,21 +94,29 @@ def portfolio_legs(ctx) -> dict:
         mult = float(e) / (raw * fx)
         if cur == "GBX":                               # pensy: kurs funta, mnożnik /100
             cur, mult, fx = "GBP", mult * 0.01, fx * 100
-        if cur != base:
+        if str(meta.get("asset_class")) == "CFD":
+            for (s, c), amount in pf.cfd_result.items():
+                c = "GBP" if c.upper() == "GBX" else c.upper()
+                if s == sym and c != base:
+                    by_ccy[c] = by_ccy.get(c, 0.0) + amount
+                    results.setdefault(sym, {})[c] = results.get(sym, {}).get(c, 0.0) + amount
+            cur, mult = base, mult * fx                # nominał po stałym kursie
+        elif cur != base:
             rates[cur] = fx
         legs.append({"symbol": sym, "ticker": ticker, "mult": mult, "cur": cur if cur != base else None,
                      "raw": raw, "exposure": float(e), "name": str(meta.get("name") or sym), "factor": factor})
-    # gotówka w innych walutach zmienia wartość razem z kursem: noga na kursie (np. USDPLN=X)
+    # gotówka i wynik CFD w innych walutach zmieniają wartość razem z kursem: noga na kursie (np. USDPLN=X)
     cash = pf.cash_by_currency.iloc[last] if pf.cash_by_currency is not None else pd.Series(dtype=float)
     for cur, amount in cash.items():
-        cur = str(cur).upper()
-        if cur == base or abs(float(amount)) < 1 or cur not in rates:
-            continue
-        rate = rates[cur]
-        legs.append({"symbol": None, "ticker": f"{cur}{base}=X", "mult": float(amount) / rate, "cur": None,
-                     "raw": rate, "exposure": float(amount), "name": f"gotówka {cur}", "factor": 1.0})
+        if str(cur).upper() != base:
+            by_ccy[str(cur).upper()] = by_ccy.get(str(cur).upper(), 0.0) + float(amount)
+    for cur, amount in by_ccy.items():
+        rate = rate_of(cur)
+        if abs(amount) >= 1 and rate > 0:
+            legs.append({"symbol": None, "ticker": f"{cur}{base}=X", "mult": amount / rate, "cur": None,
+                         "raw": rate, "exposure": amount, "name": f"kurs {cur}", "factor": 1.0})
     legs.sort(key=lambda x: -abs(x["exposure"]))
-    return {"base": base, "equity": equity, "deposits": float(pf.flows.sum()), "rates": rates, "legs": legs,
+    return {"base": base, "equity": equity, "deposits": float(pf.flows.sum()), "rates": rates, "legs": legs, "results": results,
             "day": pd.Timestamp(ctx.report_date or pf.as_of).strftime("%Y-%m-%d")}
 
 
@@ -136,6 +155,7 @@ def live_value(ctx) -> dict:
     ext       - zmiana z samego handlu przed/po sesji (od ostatniego oficjalnego zamknięcia),
     session   - "pre" / "post" / "regular" / None: co dzieje się teraz z pozycjami z USA."""
     p = portfolio_legs(ctx)
+    pf = ctx.pf_full or ctx.pf
     legs, base = p["legs"], p["base"]
     fx_tickers = sorted({f"{leg['cur']}{base}=X" for leg in legs if leg["cur"]})
     tickers = list(dict.fromkeys([leg["ticker"] for leg in legs] + fx_tickers))
@@ -174,10 +194,16 @@ def live_value(ctx) -> dict:
         if quote.get("time"):
             times.append(quote["time"])
         if leg["symbol"]:
+            sym = leg["symbol"]
+            known = bool(q.get(leg["ticker"])) or quote.get("date") is not None     # brak notowań i historii: zmiana nieznana, nie zero
+            fx_day = sum(a / p["rates"][c] * (fx(c, "price") - fx(c, "ref"))
+                         for c, a in p["results"].get(sym, {}).items() if c in p["rates"])
+            eff = float(pf.prices[sym].iloc[-1]) / (leg["raw"] * leg["factor"]) if sym in pf.prices else 1.0
             rows.append({"symbol": leg["symbol"], "name": leg["name"], "ticker": leg["ticker"], "session": sess,
-                         "price": quote["price"] * leg["factor"], "value": v_now, "day": v_now - v_ref,
+                         "price": quote["price"] * leg["factor"], "value": v_now,
+                         "day": v_now - v_ref + fx_day if known else None, "scale": eff if math.isfinite(eff) and eff > 0 else 1.0,
                          "time": quote.get("time"), "date": quote.get("date"),
-                         "change": quote["price"] / quote["ref"] - 1 if quote["ref"] else None,
+                         "change": quote["price"] / quote["ref"] - 1 if known and quote["ref"] else None,
                          "ext": quote["price"] / quote["close"] - 1 if sess in ("pre", "post") and quote["close"] else None})
     session = next((s for s in SESSION_ORDER if s in sessions), None)
     total = sum(abs(leg["exposure"]) for leg in legs) or 1.0

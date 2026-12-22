@@ -26,14 +26,22 @@ def quote_from_history(closes: pd.Series) -> dict | None:
 
 
 def avg_open_price(open_positions: pd.DataFrame) -> pd.Series:
-    """Średnia cena otwarcia per instrument, ważona wolumenem (BUY i SELL nie są mieszane: liczy się przewaga)."""
+    """Średnia cena otwarcia per instrument, ważona wolumenem. Gdy otwarte są obie strony (CFD kupione i sprzedane),
+    liczy się strona przeważająca - średnia ze znakiem wypadałaby poza zakresem obu cen."""
     if not len(open_positions):
         return pd.Series(dtype=float)
     o = open_positions[["symbol", "type", "volume", "open_price"]].copy()
-    o["signed"] = np.where(o["type"] == "SELL", -1.0, 1.0) * o["volume"]
-    o["cost"] = o["signed"] * o["open_price"]
-    g = o.groupby("symbol")[["signed", "cost"]].sum()
-    return (g["cost"] / g["signed"]).where(g["signed"].abs() > 1e-12)
+    o["cost"] = o["volume"] * o["open_price"]
+    g = o.assign(sell=o["type"] == "SELL").groupby(["symbol", "sell"])[["volume", "cost"]].sum().reset_index()
+    g = g.sort_values("volume").drop_duplicates("symbol", keep="last").set_index("symbol")
+    return (g["cost"] / g["volume"]).where(g["volume"] > 1e-12)
+
+
+def offset_symbols(open_positions: pd.DataFrame, qty: pd.Series) -> list[str]:
+    """Instrumenty otwarte jednocześnie w obie strony w równej wielkości: netto zero, ale pozycje istnieją."""
+    if open_positions is None or not len(open_positions):
+        return []
+    return [s for s in dict.fromkeys(open_positions["symbol"]) if s in qty.index and abs(qty[s]) <= 1e-12]
 
 
 def since_purchase(price, avg_open, side: float = 1.0) -> float:

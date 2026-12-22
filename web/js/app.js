@@ -234,7 +234,11 @@ async function loadServerScreen(name, { arg = "", soft = false, y: restore = 0 }
     }
     shownAt = Date.now();
     if (arg && payload.title) barTitle.textContent = payload.title;
-    if (payload.savedAt) syncState(payload.savedAt);
+    if (payload.savedAt && !api.state.stale) {     // połączenie zniknęło w trakcie pracy: kopia i ponowienie przy najbliższej okazji
+      shownAt = 0;
+      syncState(payload.savedAt, navigator.onLine === false ? "Brak sieci" : "Brak połączenia z serwerem");
+    } else if (payload.savedAt) syncState(payload.savedAt);
+    else if (!api.state.stale) syncState();
     const y = had ? window.scrollY : restore;
     (had ? (n) => show(n) : (n) => showScreen(n, token, y))(renderScreen(payload, {
       onParams: (patch) => {

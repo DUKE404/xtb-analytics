@@ -9,7 +9,12 @@ from core import dividends as D
 from core.position import trades
 from data.cache import Cache
 from data.sample_generator import ensure_sample
-from data.synthetic import SyntheticMarketData
+from data.synthetic import SyntheticMarket, SyntheticMarketData
+from data.xtb_parser import CASH_OUT, CLOSED_OUT, OPEN_OUT, XTBExport, _empty
+from server import blocks as B
+from server.context import build_context
+from server.screens import SCREENS, Params
+from server.widget import live_value, widget_text
 from server.accounts import Accounts, AuthError
 from server.db import Database
 from server.sessions import MAX_PER_OWNER, SessionStore
@@ -221,3 +226,168 @@ def test_unexpected_error_does_not_leak_details(monkeypatch):
     c.application.config["PROPAGATE_EXCEPTIONS"] = False
     r = c.get(f"/api/session/{sid}/screen/tax")
     assert r.status_code == 500 and "division" not in r.get_data(as_text=True) and "Spróbuj ponownie" in r.get_json()["error"]
+
+
+# --------------------------------------------------------------------------- przypadki z niezależnego audytu
+
+MK, DAY, D0 = SyntheticMarket(), "2026-11-06", "2025-06-02"
+
+
+def px(sym, day):
+    return float(MK.asset(sym, None)["close"].loc[:day].iloc[-1])
+
+
+def op(sym, vol, day, side="BUY"):
+    return dict(position="1", symbol=sym, type=side, volume=float(vol), open_time=pd.Timestamp(day) + pd.Timedelta(hours=12),
+                open_price=px(sym, day), market_price=px(sym, DAY), purchase_value=0.0, margin=0.0, commission=0.0, swap=0.0, rollover=0.0,
+                gross_pl=np.nan, comment="")
+
+
+def cash(kind, day, amount, sym="", comment=""):
+    return dict(id="x", type_raw=kind, kind=kind, time=pd.Timestamp(day) + pd.Timedelta(hours=11), comment=comment, symbol=sym, amount=float(amount))
+
+
+def ctx_of(opens=(), moves=(), provider=None, **kw):
+    def frame(rows, cols):
+        return pd.DataFrame(list(rows), columns=cols) if rows else _empty(cols)
+    e = XTBExport(open=frame(opens, OPEN_OUT), closed=_empty(CLOSED_OUT), cash=frame([cash("DEPOSIT", D0, 200000), *moves], CASH_OUT),
+                  as_of=pd.Timestamp(DAY), currency="PLN", original_currency="PLN", account="111")
+    return build_context([], parsed=[e], provider=provider or Moved({}), **kw)
+
+
+def scr(ctx, name, **params):
+    B.set_currency(ctx.base)
+    out = B.jsonable(SCREENS[name](ctx, Params(params)))
+    return out["blocks"], " ".join(str(b.get("text") or "") + " " + str(b.get("sub") or "") for b in out["blocks"]).replace("\u00a0", " ")
+
+
+class Moved(SyntheticMarketData):
+    """Bieżące notowania = zamknięcie x mnożnik z `moves` (0 = brak notowania)."""
+    def __init__(self, moves, divide=()):
+        super().__init__(MK)
+        self.moves, self.divide = moves, divide
+
+    def price_history(self, row, start, end):
+        d = super().price_history(row, start, end)
+        return d.assign(close=d["close"] / 10) if row["symbol"] in self.divide else d
+
+    def quotes_ext(self, tickers, hint=None):
+        return {k: {"price": v * self.moves.get(k, 1.0), "ref": v, "close": v, "session": None, "time": None}
+                for k, v in hint.items() if self.moves.get(k, 1.0)}
+
+
+def test_currency_moves_cfd_result_not_its_nominal():
+    c = ctx_of([op("US500", 1, "2026-11-02")], provider=Moved({"USDPLN=X": 1.01}))
+    result, nominal = float(c.pf_full.value["US500"].iloc[-1]), float(c.pf_full.exposure["US500"].iloc[-1])
+    live = live_value(c)
+    assert live["value_at_report"] == pytest.approx(float(c.pf_full.equity.iloc[-1]), abs=0.01)
+    assert live["change"] == pytest.approx(0.01 * result, abs=0.5) and abs(live["change"]) < 0.01 * abs(nominal) / 5
+    assert live["positions"][0]["day"] == pytest.approx(live["change"], abs=0.5)
+    assert "USDPLN=X*" in widget_text(c)["text"]                                # widżet liczy tak samo
+
+
+def test_cash_in_other_currency_moves_even_without_positions_in_it():
+    c = ctx_of([op("AAPL.US", 1, D0)], base="USD", provider=Moved({"PLNUSD=X": 1.02}))
+    assert live_value(c)["change"] == pytest.approx(0.02 * float(c.pf_full.cash.iloc[-1]), rel=0.02)
+
+
+def test_since_purchase_survives_split_in_price_source():
+    normal, split = (ctx_of([op("AAPL.US", 100, D0)], provider=Moved({}, divide=d)) for d in ((), ("AAPL.US",)))
+    note = [next(m["note"] for b in scr(c, "position", symbol="AAPL.US")[0] if b["kind"] == "metrics" for m in b["items"]
+                 if m["label"] == "Średnia cena zakupu") for c in (normal, split)]
+    assert note[0] == note[1] and note[0].startswith("+")
+
+
+def test_both_sides_of_a_cfd_open_at_once():
+    c = ctx_of([op("GOLD", 1, D0), op("GOLD", 1, "2026-06-01", "SELL")])
+    assert "znoszą się" in scr(c, "position", symbol="GOLD")[1] and "znoszą się" in scr(c, "overview")[1]
+    assert "Pozycja zamknięta" not in scr(c, "position", symbol="GOLD")[1]
+    lst = next(b for b in scr(c, "companies-list")[0] if b["kind"] == "holdings")
+    assert "znoszą" in lst["items"][0]["sub"]
+    from core.companies import avg_open_price
+    c = ctx_of([op("GOLD", 3, D0), op("GOLD", 1, "2026-06-01", "SELL")])
+    assert avg_open_price(c.export_raw.open)["GOLD"] == pytest.approx(px("GOLD", D0))     # nie poza zakresem obu cen
+
+
+def test_overview_risk_does_not_follow_analysis_period():
+    var = [next(m["value"] for b in scr(ctx_of([op("AAPL.US", 100, D0)], until=u), "overview")[0] if b["kind"] == "metrics"
+                for m in b["items"] if m["label"].startswith("VaR")) for u in ("", "2026-01-30")]
+    assert var[0] == pytest.approx(var[1])
+
+
+def test_missing_quotes_are_not_shown_as_a_flat_day():
+    class Broken(Moved):
+        def price_history(self, row, start, end):
+            if row["symbol"] == "KO.US":
+                raise RuntimeError("brak danych")
+            return super().price_history(row, start, end)
+    c = ctx_of([op("KO.US", 10, D0), op("AAPL.US", 1, D0)], provider=Broken({"KO": 0}))
+    items = {i["name"]: i for b in scr(c, "companies-list")[0] if b["kind"] == "holdings" for i in b["items"]}
+    ko = next(v for k, v in items.items() if "Coca" in k)
+    assert ko["change"] is None and "bez notowań" in ko["sub"]
+    todo = next(b for b in scr(c, "overview")[0] if b["kind"] == "attention")["items"]
+    assert any("nie podało notowań: KO.US" in i["title"] for i in todo)
+
+
+def test_manual_positions_alone_are_valued_until_today():
+    m = [dict(exchange="US", ticker="AAPL", qty=10, price=px("AAPL.US", D0), date=D0)]
+    c = ctx_of([op("PKN.PL", 10, D0)], manual=m, accounts=["Ręczne USD"], today=DAY)
+    assert c.pf_full.as_of == pd.Timestamp(DAY) and len(c.pf_full.dates) > 300
+    todo = [b for b in scr(c, "overview")[0] if b["kind"] == "attention"]
+    assert not any("Eksport" in i["title"] for b in todo for i in b["items"])
+
+
+def test_dividend_forecast_when_shares_were_bought_just_before_payout():
+    rate = float(MK.fx["USD"].loc[:"2026-10-01"].iloc[-1])
+    paid = cash("DIVIDEND", "2026-10-01", 100 * 0.5 * rate, "KO.US", "KO.US USD 0.5000/ SHR")
+    c = ctx_of([op("KO.US", 1, "2026-01-12"), op("KO.US", 99, "2026-09-13")], [paid])
+    f = D.forecast(c.dividends(), c.pf_full.qty.iloc[-1], c.pf_full.qty, c.pf_full.as_of, c.market.fx)
+    assert f["KO.US"] == pytest.approx(paid["amount"], rel=0.01)                 # było: sto razy za dużo
+    late = cash("DIVIDEND", "2026-10-01", 1 * 0.5 * rate, "KO.US", "KO.US USD 0.5000/ SHR")       # 99 sztuk kupionych już bez prawa do dywidendy
+    c = ctx_of([op("KO.US", 1, "2026-01-12"), op("KO.US", 99, "2026-09-25")], [late])
+    f = D.forecast(c.dividends(), c.pf_full.qty.iloc[-1], c.pf_full.qty, c.pf_full.as_of, c.market.fx)
+    assert f["KO.US"] == pytest.approx(100 * late["amount"], rel=0.01)
+
+
+def test_dividend_bars_add_up_to_headline_and_respect_cfd_switch():
+    moves = [cash("DIVIDEND", "2025-11-14", 100, "KO.US"), cash("DIVIDEND", "2026-03-02", 500, "KO.US"), cash("DIVIDEND", "2026-03-02", 41, "US500")]
+    opens = [op("KO.US", 10, D0), op("US500", 0.1, D0)]
+    for kw, total in (({}, 641.0), ({"exclude_cfd": True}, 600.0)):
+        blocks, text = scr(ctx_of(opens, moves, **kw), "perf-dividends")
+        bars = next(b for b in blocks if b["kind"] == "chart")["chart"]["series"][0]["values"]
+        assert sum(bars) == pytest.approx(total) and f"{total:.0f} zł po podatku u źródła" in text
+
+
+def test_annual_rate_waits_for_a_year_of_history():
+    e = ctx_of([op("AAPL.US", 100, D0)])
+    young = build_context([], parsed=[XTBExport(open=pd.DataFrame([op("AAPL.US", 100, "2026-11-02")], columns=OPEN_OUT), closed=_empty(CLOSED_OUT),
+                          cash=pd.DataFrame([cash("DEPOSIT", "2026-11-02", 200000)], columns=CASH_OUT), as_of=pd.Timestamp(DAY),
+                          currency="PLN", original_currency="PLN", account="1")], provider=Moved({}))
+    for c, known in ((e, True), (young, False)):
+        m = next(m for b in scr(c, "overview")[0] if b["kind"] == "metrics" for m in b["items"] if "CAGR" in m["label"])
+        assert (m["value"] is not None) is known
+
+
+def test_friday_price_fetched_during_session_is_refreshed_on_saturday(monkeypatch):
+    import data.cache as dc
+    cache, calls, clock = Cache(":memory:"), [], {"t": 0.0}
+    monkeypatch.setattr(dc.time, "time", lambda: clock["t"])
+
+    def fetch(s, e):
+        calls.append(1)
+        return pd.DataFrame({"close": [float(len(calls))]}, index=[pd.Timestamp("2026-12-18")]), "test"
+    for when, expected in (("2026-12-18 15:00", 1), ("2026-12-18 16:00", 1), ("2026-12-19 09:00", 2), ("2026-12-20 09:00", 2)):
+        clock["t"] = pd.Timestamp(when, tz="UTC").timestamp()
+        cache.cached_fetch("px", "A", "2026-12-18", "2026-12-18", fetch)
+        assert len(calls) == expected, when
+
+
+def test_closed_positions_are_reachable_from_the_list():
+    c = authed_client()
+    sid = strict_json(c.post("/api/session", data={"demo": "1"}))["sid"]
+    out = strict_json(c.get(f"/api/session/{sid}/screen/companies-list"))
+    sec = next(b for b in out["blocks"] if b["kind"] == "section" and b["title"].startswith("Zamknięte pozycje"))
+    first = sec["blocks"][0]["items"][0]
+    card = strict_json(c.get(f"/api/session/{sid}/screen/position?symbol={first['to'].split('/')[-1]}"))
+    result = next(b for b in card["blocks"] if b["kind"] == "metrics")["items"][0]["value"]
+    assert card["blocks"][0]["text"].startswith("Pozycja zamknięta") and result == pytest.approx(first["value"], abs=0.01)

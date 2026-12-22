@@ -463,7 +463,12 @@ export async function screen(name, params = {}) {
     if (state.stale) throw new ApiError("Tego ekranu nie ma jeszcze w pamięci telefonu.", 0, "not_ready");
   }
   const born = state.createdAt;
-  const out = await fetchScreen(name, params);
+  let out;
+  try { out = await fetchScreen(name, params); } catch (err) {
+    const snap = key && !state.preview && isTransient(err) ? await snapshot.load(key) : null;      // sieć zniknęła w trakcie pracy
+    if (!snap) throw err;
+    return { ...snap.value, savedAt: snap.at };
+  }
   if (key && !state.preview && born === state.createdAt) snapshot.save(key, out);   // w trakcie nie zmieniły się dane
   return out;
 }
@@ -486,7 +491,12 @@ export async function live(path) {
     if (snap && state.stale) return snap.value;
   }
   const born = state.createdAt;
-  const out = await get(path);
+  let out;
+  try { out = await get(path); } catch (err) {
+    const snap = !state.preview && isTransient(err) ? await snapshot.load("live") : null;
+    if (!snap) throw err;
+    return snap.value;
+  }
   if (!state.preview && born === state.createdAt) snapshot.save("live", out);
   return out;
 }

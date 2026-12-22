@@ -158,6 +158,13 @@ def metric(label: str, value, fmt: str = "num", tip: str | None = None, digits: 
             "tip": TOOLTIPS.get(tip, tip) if tip else TOOLTIPS.get(label)}
 
 
+def cagr(value: float, dates) -> dict:
+    """Stopa roczna tylko przy historii od ok. roku: 5% w tydzień to nie „tysiące procent rocznie”."""
+    if (dates[-1] - dates[0]).days < 330:
+        return metric("CAGR", None, "pct", note="podam po roku historii")
+    return metric("CAGR", value, "pct", sign=True)
+
+
 def metrics(items: list[dict], title: str | None = None) -> dict:
     return {"kind": "metrics", "title": title, "items": items}
 

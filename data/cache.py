@@ -108,7 +108,9 @@ class Cache:
         cov = self.coverage(kind, key)
         # pobrane przed końcem ostatniego dnia (UTC) = ostatnia cena mogła pochodzić z trwającej sesji, a nie z zamknięcia
         partial = cov is not None and cov["fetched_at"] < (cov["end"] + pd.Timedelta(days=1)).timestamp()
-        stale = cov is not None and cov["end"] < end and (partial or (time.time() - cov["fetched_at"]) > max_age_hours * 3600)
+        closed = cov is not None and time.time() >= (cov["end"] + pd.Timedelta(days=1)).timestamp()      # weekend: prośba o ten sam piątek
+        stale = cov is not None and ((partial and closed) or (cov["end"] < end and (
+            partial or (time.time() - cov["fetched_at"]) > max_age_hours * 3600)))
         need = cov is None or cov["start"] > start or stale
         warning = None
         if need:

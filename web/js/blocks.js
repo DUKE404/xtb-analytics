@@ -153,7 +153,7 @@ function note(b) {
 function when(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const hm = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const hm = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Warsaw" });
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(d)) / 86400000);
   if (diff === 0) return `dziś ${hm}`;
@@ -270,7 +270,7 @@ function clock(iso) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const time = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Warsaw" });
   if (d.toDateString() === new Date().toDateString()) return time;
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}, ${time}`;
 }
@@ -292,9 +292,17 @@ function live(b, ctx) {
     const pct = typeof d.change_pct === "number" ? ` (${fmt(d.change_pct, "pct", 2, true)})` : "";
     line.className = "live-change" + (d.change > 0 ? " pos" : d.change < 0 ? " neg" : "");
     line.replaceChildren(el("b", {}, fmt(d.change, "pln", 0, true) + pct), " " + (SINCE_PL[d.session] || "na ostatniej sesji"));
+    // te same pozycje niżej na ekranie: ta sama chwila wyceny co główna liczba
+    for (const p of d.positions || []) {
+      const row = [...(out.parentElement?.querySelectorAll(".holding[data-symbol]") || [])].find((x) => x.dataset.symbol === p.symbol);
+      if (!row) continue;
+      row.querySelector(".h-value").textContent = fmt(p.value, "pln", 0);
+      const share = row.querySelector(".h-change small");
+      if (share && d.value > 0) share.textContent = `${fmt(p.value / d.value, "pct", 1)} ${row.dataset.unit}`;
+    }
     const bits = [];
     if (d.session) bits.push(el("span", { class: "session-pill " + d.session }, `${SESSION_PL[d.session]}${clock(d.time) ? " · " + clock(d.time) : ""}`));
-    if (d.session === "pre" || d.session === "post") {
+    if ((d.session === "pre" || d.session === "post") && Math.round(d.ext) !== Math.round(d.change)) {   // ta sama kwota drugi raz nic nie mówi
       bits.push(el("span", {}, `${d.session === "pre" ? "Sam handel przed sesją" : "Sam handel po sesji"}: `,
         el("b", { class: d.ext > 0 ? "pos" : d.ext < 0 ? "neg" : null }, fmt(d.ext, "pln", 0, true) +
           (typeof d.ext_pct === "number" ? ` (${fmt(d.ext_pct, "pct", 2, true)})` : ""))));
@@ -315,9 +323,10 @@ function holdings(b) {
   const top = Math.max(...b.items.map((i) => Math.abs(i.share || 0)), 1e-9);
   const rows = b.items.map((i) => {
     const second = isNum(i.change) ? el("small", { class: i.change > 0 ? "pos" : i.change < 0 ? "neg" : null }, fmt(i.change, "pct", 1, true))
-      : isNum(i.share) ? el("small", {}, `${fmt(i.share, "pct", 1)} portfela`) : null;
-    return el("li", {}, el("a", { class: "holding", href: `#/${i.to}` },
-      el("span", { class: "h-name" }, i.name), el("span", { class: "h-value" }, fmt(i.value, "pln", 0)),
+      : isNum(i.share) ? el("small", {}, `${fmt(i.share, "pct", 1)} ${i.unit || "portfela"}`) : null;
+    return el("li", {}, el("a", { class: "holding", href: `#/${i.to}`, "data-symbol": i.symbol || null, "data-unit": i.unit || "portfela" },
+      el("span", { class: "h-name" }, i.name),
+      el("span", { class: "h-value" + (i.signed ? (i.value > 0 ? " pos" : i.value < 0 ? " neg" : "") : "") }, fmt(i.value, "pln", 0, !!i.signed)),
       el("small", { class: "h-sub" }, i.sub || ""), second ? el("span", { class: "h-change" }, second) : null,
       isNum(i.share) ? el("i", { class: "h-share", "aria-hidden": "true", style: `width:${(Math.abs(i.share) / top * 100).toFixed(1)}%` }) : null));
   });
