@@ -478,7 +478,7 @@ tests/    pytest: silnik, API, interfejs w przeglądarce (Playwright)
 
 - **Konta**: brak weryfikacji dwuetapowej. Hasło odzyskasz tylko własnym kodem odzyskiwania (patrz Prywatność). Darmowy Neon
   usypia bazę po kilku minutach bezczynności; pierwsze logowanie po przerwie trwa wtedy sekundę-dwie dłużej.
-  Limit sejfu: 80 MB i 60 plików na konto, darmowy Neon mieści 1 GB na projekt.
+  Limit sejfu: 36 MB i 60 plików na konto (zwykły eksport ma kilkaset kilobajtów), darmowy Neon mieści 1 GB na projekt.
 
 **Czego nie dało się sprawdzić podczas budowy**
 

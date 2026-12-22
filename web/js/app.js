@@ -6,7 +6,7 @@ import { aiView, errorNote, resetChat, importView, loginView, manualView, mappin
 import { el, fmtDate, scrollHints } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
-const main = $("main"), sync = $("sync"), tabsEl = $("tabs"), subnav = $("subnav"), barTitle = $("bar-title"), barMeta = $("bar-meta");
+const main = $("main"), sync = $("sync"), noticeBox = $("notice"), tabsEl = $("tabs"), subnav = $("subnav"), barTitle = $("bar-title"), barMeta = $("bar-meta");
 
 const ICONS = {
   home: "M4 11.5 12 5l8 6.5M6.5 10v9h11v-9",
@@ -199,6 +199,7 @@ function showScreen(node, token, y = 0) {
 }
 
 function showLogin() {
+  notice();
   ++loadToken;
   api.state.stale = null;
   delete document.documentElement.dataset.stale;
@@ -232,10 +233,10 @@ async function loadServerScreen(name, { arg = "", soft = false, y: restore = 0 }
     if (soft && had && busy()) {                 // użytkownik coś wpisuje: nie podmieniaj ekranu, tylko daj znać
       return syncState(null, "Są nowsze dane", { label: "Pokaż", run: () => { syncState(); loadServerScreen(name, { arg }); } });
     }
-    shownAt = Date.now();
+    shownAt = payload.savedAt || Date.now();
+    behind = !!payload.savedAt;
     if (arg && payload.title) barTitle.textContent = payload.title;
     if (payload.savedAt && !api.state.stale) {     // połączenie zniknęło w trakcie pracy: kopia i ponowienie przy najbliższej okazji
-      shownAt = 0;
       syncState(payload.savedAt, navigator.onLine === false ? "Brak sieci" : "Brak połączenia z serwerem");
     } else if (payload.savedAt) syncState(payload.savedAt);
     else if (!api.state.stale) syncState();
@@ -258,7 +259,7 @@ async function loadServerScreen(name, { arg = "", soft = false, y: restore = 0 }
     if (token !== loadToken) return;
     if (err.status === 401) return showLogin();
     if (err.code === "not_ready") return show(waiting(err.message));
-    if (soft && had && api.isTransient(err)) return syncState(shownAt, "Nie udało się odświeżyć");
+    if (soft && had && api.isTransient(err)) { behind = true; return syncState(shownAt, "Nie udało się odświeżyć"); }
     if (err.code === "no_screen") {
       // ekran zniknął po wdrożeniu nowej wersji: przeładuj aplikację albo wróć na Przegląd
       if (await api.newerBuild()) return location.reload();
@@ -357,6 +358,7 @@ function syncState(at = null, problem = "", action = null) {
     parts.push(btn);
   }
   sync.replaceChildren(...parts.filter(Boolean));
+  sync.toggleAttribute("data-offline", offline);
   sync.hidden = false;
 }
 
@@ -377,10 +379,13 @@ function busy() {
 const LIVE_SCREENS = new Set(["overview", "companies-list", "position", "markets-quotes"]);
 const FRESH_MS = 5 * 60 * 1000, SESSION_MS = 3 * 3600 * 1000;
 let shownAt = 0, refreshing = false;
+let behind = false;             // na ekranie są starsze liczby niż powinny: „Ponów” ma pobrać je zawsze
 
 /** Powrót do otwartej aplikacji: nowa wersja, wycena z nowego dnia albo świeższe notowania - bez gubienia wpisanych danych. */
 async function refresh() {
-  if (!api.state.health || !api.state.session || api.state.stale || refreshing || busy()) return;
+  if (!api.state.health || !api.state.session || api.state.stale || refreshing) return;
+  if (navigator.onLine !== false && !behind && sync.hasAttribute("data-offline")) syncState();        // sieć wróciła, a ekran jest aktualny
+  if (busy()) return;
   refreshing = true;
   try {
     if (await api.newerBuild()) {
@@ -390,7 +395,7 @@ async function refresh() {
     const born = api.state.createdAt;
     const old = Date.now() - born > SESSION_MS || new Date(born).toDateString() !== new Date().toDateString();
     const cur = (main.dataset.screen || "").split("/")[0];
-    if (!old && (Date.now() - shownAt < FRESH_MS || !LIVE_SCREENS.has(cur))) return syncState();
+    if (!old && !behind && (Date.now() - shownAt < FRESH_MS || !LIVE_SCREENS.has(cur))) return syncState();
     if (old && !api.state.preview) await api.createSession();
     syncState();
     if (busy() || CLIENT_SCREENS.has(cur)) return;
@@ -407,6 +412,7 @@ function bootMessage(text, sub = "") {
 
 /** Serwer odpowiada i portfel jest policzony: koniec z kopią, ekran rysuje się z aktualnych danych. */
 function live() {
+  notice();
   delete document.documentElement.dataset.stale;
   syncState();
   route({ y: window.scrollY, soft: true });
@@ -431,22 +437,29 @@ async function start() {
   }
   if (!err) return live();
   if (api.state.stale && api.isTransient(err)) return disconnected(err);
-  delete document.documentElement.dataset.stale;
   const retry = el("button", { class: "btn quiet", type: "button" }, "Spróbuj ponownie");
-  retry.addEventListener("click", start);
+  retry.addEventListener("click", () => { notice(); start(); });
   if (api.state.mode === "upload" && !api.isTransient(err)) {
     // zapisanego eksportu nie da się przeliczyć - pokaż na razie dane przykładowe, ale nie zmieniaj zapisanego
     // trybu: pliki zostają w sejfie i przy następnym starcie aplikacja znów spróbuje je wczytać
-    try { await api.previewDemo(); } catch { /* obsłużone niżej */ }
-    if (api.state.session) {
+    let shown = false;
+    try { await api.previewDemo(); shown = true; } catch { /* obsłużone niżej */ }
+    if (shown) {
+      delete document.documentElement.dataset.stale;
       syncState();
       route();
-      main.prepend(el("div", {}, errorNote(new Error(`Nie udało się przeliczyć Twojego portfela: ${err.message}\nNa razie pokazuję dane przykładowe. Twoje pliki są dalej w sejfie.`)), retry));
+      notice(el("div", {}, errorNote(new Error(`Nie udało się przeliczyć Twojego portfela: ${err.message}\nNa razie pokazuję dane przykładowe. Twoje pliki są dalej w sejfie.`)), retry));
       return;
     }
   }
+  if (api.state.stale) return disconnected(err);          // zostaje ostatni znany portfel, z przyciskiem ponowienia
   syncState();
   show(el("div", { class: "screen" }, errorNote(err), retry));
+}
+
+/** Komunikat nad ekranem, który zostaje przy przechodzeniu między ekranami; bez argumentu znika. */
+function notice(node = null) {
+  noticeBox.replaceChildren(...(node ? [node] : []));
 }
 
 function disconnected(err) {

@@ -2,9 +2,9 @@
 // więc gdy serwer ją zgubi (uśpienie darmowej instancji), odtwarzamy ją z plików z zaszyfrowanego sejfu konta.
 
 import { setCurrency } from "./format.js";
-import { bindRemote, dropLegacyFiles, files, filesStored, prefs, resetMemory, syncFromVault, takeLegacyFiles } from "./store.js";
+import { bindRemote, dropLegacyFiles, files, filesStored, loadedFiles, prefs, resetMemory, syncFromVault, takeLegacyFiles } from "./store.js";
 import * as snapshot from "./snapshot.js";
-import { cleanRecoveryCode, deriveKeys, fetchItems, importKey, keyring, newRecoveryCode, open, randomHex, seal } from "./vault.js";
+import { PREFS_KEY, cleanRecoveryCode, deriveKeys, fetchItems, importKey, keyring, newRecoveryCode, open, randomHex, seal } from "./vault.js";
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -54,6 +54,10 @@ async function request(path, { method = "GET", body = null, json = null, timeout
   }
   let data = null;
   try { data = await resp.json(); } catch { /* odpowiedź bez JSON */ }
+  if (resp.status === 401 && prefs.get("token", "") && prefs.get("token", "") !== state.token) {
+    location.reload();                     // w innej karcie zmieniono hasło albo konto: ta karta ma stary klucz w pamięci
+    return new Promise(() => {});
+  }
   if (!resp.ok) throw new ApiError((data && data.error) || `Błąd serwera (${resp.status}).`, resp.status, (data && data.code) || "error");
   return data;
 }
@@ -101,6 +105,7 @@ export async function openSnapshot() {
   if (!snap?.value?.session || !snap.value.health) return false;
   state.health = snap.value.health;
   state.stale = { at: snap.at };
+  state.print = snap.value.print || "";
   adopt(snap.value.session);
   return true;
 }
@@ -110,11 +115,21 @@ export function dropSnapshot() {
 }
 
 /** Serwer policzył portfel na nowo: od teraz ekrany pochodzą z niego, a kopia w telefonie się odświeża. */
-function goLive({ keep = true } = {}) {
+async function goLive({ keep = true, mode = state.mode } = {}) {
   state.stale = null;
   state.createdAt = Date.now();
   state.preview = !keep;                   // chwilowy podgląd danych przykładowych nie zastępuje kopii portfela
-  if (keep) snapshot.save("meta", { health: state.health, session: state.session });
+  if (!keep) return;
+  const print = fingerprint(mode);
+  if (state.print && state.print !== print) await snapshot.clear();    // dane albo widok zmieniono na innym urządzeniu
+  state.print = print;
+  snapshot.save("meta", { health: state.health, session: state.session, print });
+}
+
+/** Z czego policzono ekrany: pliki i ustawienia. Kopia z innym odciskiem pokazałaby np. złotówki podpisane jako dolary. */
+function fingerprint(mode) {
+  return JSON.stringify([mode, mode === "upload" ? loadedFiles() : [], overridesFor(mode), mode === "upload" ? prefs.get("manual", []) : [],
+    prefs.get("base", "PLN"), prefs.get("view", {}), mode === "upload" ? prefs.get("accounts:off", []) : [], settings()]);
 }
 
 /** Czy to urządzenie ma token i klucz szyfrowania (czyli można pominąć ekran logowania). */
@@ -204,12 +219,20 @@ export async function recover(username, code, newPassword) {
   const keys = await deriveKeys(newPassword, salt, p.iterations);
   const items = [];
   for (const it of box.items) {
-    const opened = await open(vaultKey, it.key, it);
+    const opened = await openItem(vaultKey, it);
     items.push({ key: it.key, ...(await seal(keys.encKey, it.key, opened.meta, opened.data)) });
   }
   const out = await request("/api/auth/recovery/reset", { method: "POST", timeout: 180000,
     json: { username: name, recovery_key: rec.authKey, new_auth_key: keys.authKey, new_salt: salt, items } });
   return adoptLogin(out, name, keys.encKey);
+}
+
+/** Element sejfu. Ustawienia, których nie da się odczytać, zastępują puste - nie mogą zablokować dostępu do plików. */
+async function openItem(key, item) {
+  try { return await open(key, item.key, item); } catch (err) {
+    if (item.key !== PREFS_KEY) throw err;
+    return { meta: { kind: "prefs", v: 1, stamp: 0, prefs: {} }, data: new ArrayBuffer(0) };
+  }
 }
 
 async function dropLocal() {
@@ -250,16 +273,17 @@ export async function changePassword(oldPassword, newPassword) {
   const items = [];
   for (const it of await fetchItems(request)) {
     let opened;
-    try { opened = await open(oldKeys.encKey, it.key, it); } catch {
+    try { opened = await openItem(oldKeys.encKey, it); } catch {
       throw new ApiError("Obecne hasło jest nieprawidłowe.", 403, "bad_credentials");
     }
     items.push({ key: it.key, ...(await seal(newKeys.encKey, it.key, opened.meta, opened.data)) });
   }
-  await request("/api/auth/password", { method: "POST", timeout: 180000,
+  const out = await request("/api/auth/password", { method: "POST", timeout: 180000,
     json: { auth_key: oldKeys.authKey, new_auth_key: newKeys.authKey, new_salt: salt, items } });
   await keyring.set(name, newKeys.encKey);
-  await snapshot.clear();                  // stara kopia jest zaszyfrowana poprzednim kluczem
-  goLive();
+  state.token = out.token;
+  prefs.set("token", state.token);
+  await dataChanged();                     // stara kopia jest zaszyfrowana poprzednim kluczem
   return me();
 }
 
@@ -320,7 +344,7 @@ export async function createSession({ mode: forced = null, persist = true } = {}
   const off = mode === "upload" ? prefs.get("accounts:off", []) : [];
   if (off.length) form.append("exclude", JSON.stringify(off));
   adopt(await request("/api/session", { method: "POST", body: form, timeout: 180000 }));
-  goLive({ keep: persist });
+  await goLive({ keep: persist, mode });
   if (!persist) return state.session;
   state.mode = mode;
   if (prefs.get("mode", "demo") !== mode) prefs.set("mode", mode);
@@ -332,17 +356,22 @@ export async function createSession({ mode: forced = null, persist = true } = {}
 export async function setView(view) {
   const out = await withSession((sid) => request(`/api/session/${sid}/view`, { method: "PUT", json: view, timeout: 180000 }));
   adopt(out);
-  await dataChanged();
+  if (state.preview) { state.createdAt = Date.now(); return out; }       // podgląd danych przykładowych nie zmienia ustawień portfela
   prefs.set("base", out.base);
   prefs.set("view", { exclude_cfd: out.exclude_cfd, since: out.since, until: out.until });
   if (state.mode === "upload") prefs.set("accounts:off", out.accounts.filter((a) => !a.selected).map((a) => a.id));
+  await dataChanged();
   return out;
 }
 
 /** Inne dane albo inny widok portfela: zapisane w telefonie ekrany pokazywałyby już nie to, co wybrał użytkownik. */
 async function dataChanged() {
   await snapshot.clear();
-  goLive();
+  await goLive({ keep: !state.preview });
+}
+
+function notInPreview() {
+  if (state.preview) throw new ApiError("To są dane przykładowe pokazane zastępczo. Zmiany zapiszesz, gdy Twój portfel się wczyta.", 0, "preview");
 }
 
 /** Usuwa z sejfu pliki jednego rachunku i przelicza resztę. */
@@ -400,6 +429,7 @@ export async function uploadFiles(fileList) {
 }
 
 export async function saveMapping(rows) {
+  notInPreview();
   prefs.set(`overrides:${state.mode}`, rows);
   const out = adopt(await withSession((sid) => request(`/api/session/${sid}/mapping`, { method: "PUT", json: { mapping: rows }, timeout: 180000 })));
   await dataChanged();
@@ -408,9 +438,10 @@ export async function saveMapping(rows) {
 
 /** Pozycje dodane ręcznie: najpierw przeliczenie na serwerze (sprawdza dane), potem zapis w sejfie. */
 export async function saveManual(rows) {
+  notInPreview();
   const out = adopt(await withSession((sid) => request(`/api/session/${sid}/manual`, { method: "PUT", json: { positions: rows }, timeout: 180000 })));
-  await dataChanged();
   prefs.set("manual", out.manual || rows);
+  await dataChanged();
   return out;
 }
 
@@ -443,7 +474,7 @@ async function withSession(fn) {
     return await fn(state.session.sid);
   } catch (err) {
     if (err.code !== "session_expired") throw err;
-    await createSession();            // serwer zgubił sesję - odtwórz z danych w telefonie i powtórz raz
+    await createSession(state.preview ? { mode: "demo", persist: false } : {});            // serwer zgubił sesję - odtwórz z danych w telefonie i powtórz raz
     return fn(state.session.sid);
   }
 }
@@ -462,14 +493,14 @@ export async function screen(name, params = {}) {
     if (snap && state.stale) return { ...snap.value, savedAt: snap.at };
     if (state.stale) throw new ApiError("Tego ekranu nie ma jeszcze w pamięci telefonu.", 0, "not_ready");
   }
-  const born = state.createdAt;
+  const mark = snapshot.mark();
   let out;
   try { out = await fetchScreen(name, params); } catch (err) {
     const snap = key && !state.preview && isTransient(err) ? await snapshot.load(key) : null;      // sieć zniknęła w trakcie pracy
     if (!snap) throw err;
     return { ...snap.value, savedAt: snap.at };
   }
-  if (key && !state.preview && born === state.createdAt) snapshot.save(key, out);   // w trakcie nie zmieniły się dane
+  if (key && !state.preview) snapshot.save(key, out, mark);
   return out;
 }
 
@@ -490,14 +521,14 @@ export async function live(path) {
     const snap = await snapshot.load("live");
     if (snap && state.stale) return snap.value;
   }
-  const born = state.createdAt;
+  const mark = snapshot.mark();
   let out;
   try { out = await get(path); } catch (err) {
     const snap = !state.preview && isTransient(err) ? await snapshot.load("live") : null;
     if (!snap) throw err;
     return snap.value;
   }
-  if (!state.preview && born === state.createdAt) snapshot.save("live", out);
+  if (!state.preview) snapshot.save("live", out, mark);
   return out;
 }
 

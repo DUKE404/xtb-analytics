@@ -8,6 +8,7 @@
 - Wyniki → Dywidendy: wypłaty netto, kto płacił, historia, szacunek na 12 miesięcy.
 - Kod odzyskiwania konta i nowe hasło bez utraty sejfu.
 - „Warto sprawdzić” na Przeglądzie oraz wynik w okresach obok indeksu.
+- Zamknięte pozycje z łącznym wynikiem, pod listą.
 - Jasny motyw (domyślny zostaje ciemny).
 
 ### Zmienione
@@ -21,10 +22,17 @@
 - Cena z trwającej sesji zostawała w buforze jako zamknięcie.
 - Zmiana dnia na liście pomijała ruch walut i różniła się od Przeglądu.
 - Awaria źródła wyglądała jak brak zapowiedzianych raportów.
+- Kurs waluty zmieniał w „wartości teraz” cały nominał CFD zamiast samego wyniku. Widżet: skopiuj jego tekst ponownie.
+- Zapis z karty otwartej przed zmianą hasła mógł trwale zablokować sejf.
+- Portfel złożony tylko z pozycji ręcznych był wyceniany na dzień ostatniego zakupu.
+- Otwarte jednocześnie kupno i sprzedaż tego samego CFD wyglądały jak pozycja zamknięta.
+- Instrument bez notowań pokazywał zmianę dnia 0,00%.
+- Po nieudanym wczytaniu portfela dane przykładowe pojawiały się bez trwałego wyjaśnienia, a zmiany w nich trafiały do ustawień portfela.
 - Martwy przycisk „Usuń” przy rachunku „Ręczne …”.
 - Nowa wersja potrafiła przeładować stronę w trakcie wpisywania.
 - Nieoczekiwany błąd serwera pokazywał treść wyjątku.
 - Ucięte dolne części liter w tytułach.
 
-### Baza danych
+### Baza danych i limity
+- Sejf: do 36 MB na konto (było 80 MB), żeby zawsze dało się zmienić hasło.
 - Nowa tabela `recovery`, tworzona automatycznie. Istniejące dane bez zmian; powrót do 1.x jest możliwy.

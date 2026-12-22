@@ -312,7 +312,7 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
     @app.put("/api/vault/<key>")
     def vault_put(key):
         d = body()
-        return ok(users.vault_put(g.user["id"], key, d.get("iv"), d.get("data")))
+        return ok(users.vault_put(g.user["id"], key, d.get("iv"), d.get("data"), g.user["token_hash"]))
 
     @app.delete("/api/vault/<key>")
     def vault_delete(key):

@@ -149,7 +149,8 @@ def test_overview_live_value_with_premarket(page):
     page.wait_for_selector(".blk-live:not(.is-loading) .session-pill", timeout=30000)
     card = page.inner_text(".blk-live")
     assert "Wartość portfela" in card and "zł" in card and "Przed sesją w USA" in card
-    assert "od wczorajszego zamknięcia" in card and "Sam handel przed sesją" in card
+    assert "od wczorajszego zamknięcia" in card
+    assert "Sam handel" not in card                                              # przed sesją to ta sama kwota co zmiana dnia
     shot(page, "02-overview-live", full=False)
     assert not page.errors, page.errors
 
@@ -1352,3 +1353,117 @@ def test_key_tables_fit_small_phone(page, base_url):
         page.wait_for_function("(s) => document.querySelector('main').dataset.screen === 'position/' + s", arg=sym)
         wait_ready(page)
         assert page.evaluate(fits, "Transakcje, ceny") <= 1, sym
+
+
+SNAP_KEYS = """async () => { const d = await new Promise((r) => { const q = indexedDB.open('xtb-analytics-snapshot', 1); q.onsuccess = () => r(q.result); });
+    const k = await new Promise((r) => { const q = d.transaction('s').objectStore('s').getAllKeys(); q.onsuccess = () => r(q.result); }); d.close(); return k.map(String); }"""
+
+
+def test_second_tab_cannot_lock_the_vault_after_password_change(browser, base_url, accounts):
+    salt = "6d" * 16
+    uid = accounts.register("ewa", derive_auth_key("pierwsze-haslo-ewy", salt, UI_ITERATIONS), salt,
+                            invite=accounts.create_invite(accounts.db.one("SELECT id FROM users WHERE username = ?", (UI_USER,))["id"])["code"])["user"]["id"]
+    ctx, a = new_page(browser, base_url)
+    ui_login(a, "ewa", "pierwsze-haslo-ewy")
+    wait_ready(a)
+    b = ctx.new_page()
+    b.goto(base_url)
+    wait_ready(b)
+    a.evaluate("import('/js/api.js').then((m) => m.changePassword('pierwsze-haslo-ewy', 'drugie-haslo-ewy'))")
+    with b.expect_navigation(timeout=30000):                                     # stara karta dowiaduje się i wczytuje od nowa
+        b.evaluate("import('/js/api.js').then((m) => { m.saveSettings({ rf: 0.031 }); })")
+    wait_ready(b)
+    b.wait_for_timeout(1200)
+    ctx.close()
+    ctx2, c = new_page(browser, base_url)
+    ui_login(c, "ewa", "drugie-haslo-ewy")
+    wait_ready(c)
+    assert c.evaluate("import('/js/api.js').then((m) => m.settings().rf)") == 0.031
+    ctx2.close()
+    accounts.delete_user(uid)
+
+
+def test_change_on_other_device_drops_saved_screens(browser, base_url, accounts):
+    clean_vault(accounts)
+    ctx, one = new_page(browser, base_url)
+    ui_login(one)
+    wait_ready(one)
+    one.goto(base_url + "/#/risk/risk-var")
+    wait_ready(one)
+    one.wait_for_timeout(1200)
+    assert any("risk-var" in k for k in one.evaluate(SNAP_KEYS))
+    ctx2, two = new_page(browser, base_url)
+    ui_login(two)
+    wait_ready(two)
+    two.evaluate("import('/js/api.js').then((m) => m.setView({ base: 'USD' }))")
+    two.wait_for_timeout(1500)
+    ctx2.close()
+    one.goto(base_url + "/#/overview")
+    one.reload()
+    wait_ready(one)
+    one.wait_for_timeout(800)
+    assert "$" in one.inner_text(".live-value") and not any("risk-var" in k for k in one.evaluate(SNAP_KEYS))
+    ctx.close()
+    clean_vault(accounts)
+
+
+def test_server_error_keeps_last_portfolio_and_offers_retry(page, base_url):
+    page.wait_for_timeout(600)
+    fail = lambda r: r.fulfill(status=500, content_type="application/json", body='{"error": "x"}')
+    page.route("**/api/session", fail)
+    page.reload()
+    page.wait_for_selector("#sync button", timeout=30000)
+    assert "Nie udało się połączyć" in page.inner_text("#sync") and page.locator(".live-value").count() == 1
+    page.unroute("**/api/session")
+    page.locator("#sync button").tap()
+    page.wait_for_selector("html:not([data-stale])", state="attached", timeout=30000)
+    page.wait_for_function("document.querySelector('#sync').hidden")
+
+
+def test_demo_shown_instead_of_portfolio_says_so_and_changes_nothing(browser, base_url, accounts, sample_path):
+    clean_vault(accounts)
+    ctx, pg = new_page(browser, base_url)
+    ui_login(pg)
+    wait_ready(pg)
+    pg.goto(base_url + "/#/import/import")
+    pg.wait_for_selector(".drop input")
+    pg.set_input_files(".drop input", sample_path)
+    pg.wait_for_function("document.querySelector('.statement')?.textContent.includes('własny eksport')", timeout=90000)
+    pg.goto(base_url + "/#/overview")
+    wait_ready(pg)
+    pg.wait_for_timeout(900)
+
+    def only_demo(r):
+        if 'name="demo"' in (r.request.post_data_buffer or b"").decode("latin-1"):
+            return r.continue_()
+        return r.fulfill(status=422, content_type="application/json", body='{"error": "Plik uszkodzony", "code": "parse"}')
+    pg.route("**/api/session", only_demo)
+    pg.reload()
+    pg.wait_for_selector("#notice .note", timeout=30000)
+    pg.goto(base_url + "/#/perf/perf-summary")
+    wait_ready(pg)
+    assert "Nie udało się przeliczyć" in pg.inner_text("#notice") and "dane przykładowe" in pg.inner_text("#bar-meta")
+    pg.evaluate("import('/js/api.js').then((m) => m.setView({ base: 'EUR' }))")
+    refused = pg.evaluate("import('/js/api.js').then((m) => m.saveManual([])).then(() => '', (e) => e.code)")
+    assert refused == "preview"
+    pg.unroute("**/api/session")
+    pg.locator("#notice .btn").click()
+    pg.wait_for_function("!document.querySelector('#notice').children.length && !document.querySelector('#bar-meta .demo')", timeout=60000)
+    assert "PLN" in pg.inner_text("#bar-meta")
+    ctx.close()
+    clean_vault(accounts)
+
+
+def test_retry_really_fetches_screen_shown_from_memory(page, base_url):
+    page.goto(base_url + "/#/risk/risk-var")
+    wait_ready(page)
+    page.wait_for_timeout(600)
+    page.goto(base_url + "/#/overview")
+    wait_ready(page)
+    page.route("**/screen/**", lambda r: r.abort())
+    page.goto(base_url + "/#/risk/risk-var")
+    page.wait_for_selector("#sync button")
+    page.unroute("**/screen/**")
+    with page.expect_request("**/screen/risk-var**", timeout=15000):
+        page.locator("#sync button").tap()
+    page.wait_for_function("document.querySelector('#sync').hidden", timeout=30000)

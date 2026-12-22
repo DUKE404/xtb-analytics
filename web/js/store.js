@@ -86,6 +86,7 @@ export async function syncFromVault() {
     try {
       opened = await open(keyring.key, it.key, it);
     } catch {
+      if (it.key === PREFS_KEY) continue;    // same ustawienia nie do odczytania: pliki są ważniejsze, ustawienia zapiszą się od nowa
       throw Object.assign(new Error("Nie udało się odszyfrować sejfu tym hasłem. Zaloguj się ponownie."), { code: "vault_key" });
     }
     if (it.key === PREFS_KEY) {
@@ -105,6 +106,11 @@ export async function syncFromVault() {
   loaded = true;
   if (!gotPrefs && SYNCED.some((k) => rawGet(k, undefined) !== undefined)) schedulePush();
   return { files: memory.length, prefs: gotPrefs };
+}
+
+/** Nazwy i rozmiary plików w pamięci (do rozpoznania, że portfel się zmienił). */
+export function loadedFiles() {
+  return memory.map((f) => [f.name, f.data?.byteLength || 0, f.key || ""]);
 }
 
 /** Czy w sejfie są pliki eksportu (po syncFromVault). */

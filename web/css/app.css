@@ -281,6 +281,7 @@ table.data th.t { text-align: left; }
 table.data th:last-child, table.data td:last-child { padding-right: var(--gutter); }
 @media (max-width: 420px) { table.data th, table.data td { padding-right: 8px; } }
 @media (max-width: 350px) { table.data { font-size: 0.7812rem; } table.data th, table.data td { padding-right: 7px; } }
+.notice-box:not(:empty) { margin: 12px var(--gutter) 0; }
 .table-tools { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 2px; }
 .more-rows { font-size: 0.875rem; color: var(--brass); padding: 11px 0; }
 .csv-btn { margin-left: auto; font-size: 0.8125rem; color: var(--ink-3); padding: 11px 0; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }

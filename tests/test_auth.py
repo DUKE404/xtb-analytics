@@ -179,9 +179,9 @@ def test_change_password_reencrypts_vault_atomically(acc):
     assert e.value.code == "vault_changed"
     with pytest.raises(AuthError):
         acc.change_password(uid, K3, K2, "1e" * 16, [{"key": "f1", "iv": IV, "data": "bm93ZQ=="}], keep)
-    acc.change_password(uid, K1, K2, "1e" * 16, [{"key": "f1", "iv": IV, "data": "bm93ZQ=="}], keep)
+    new = acc.change_password(uid, K1, K2, "1e" * 16, [{"key": "f1", "iv": IV, "data": "bm93ZQ=="}], keep)["token"]
     assert acc.vault_list(uid)[0]["data"] == "bm93ZQ==" and acc.params("ania")["salt"] == "1e" * 16
-    assert acc.authenticate(out["token"]) is not None and acc.authenticate(other) is None   # inne urządzenia wylogowane
+    assert acc.authenticate(out["token"]) is None and acc.authenticate(new) is not None and acc.authenticate(other) is None   # inne urządzenia wylogowane
     with pytest.raises(AuthError):
         acc.login("ania", K1)
     assert acc.login("ania", K2)["token"]

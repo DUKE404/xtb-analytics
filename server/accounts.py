@@ -37,7 +37,7 @@ LOCK_AFTER = 5                      # nieudane próby, po których konto jest ch
 LOCK_BASE, LOCK_MAX = 60, 3600      # 1 min, 2 min, 4 min ... do 1 h
 IP_WINDOW, IP_MAX = 600, 30         # najwyżej 30 nieudanych prób z jednego adresu w 10 minut
 MAX_ITEM_BYTES = 20 * 1024 * 1024   # szyfrogram w base64
-MAX_USER_BYTES = 80 * 1024 * 1024
+MAX_USER_BYTES = 36 * 1024 * 1024     # zmiana hasła i odzyskiwanie wysyłają cały sejf jednym żądaniem (limit żądania: 40 MB)
 MAX_ITEMS = 60
 KDF_ITERATIONS = 600_000            # PBKDF2-SHA256 w telefonie (zalecenie OWASP 2023+)
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
@@ -241,13 +241,18 @@ class Accounts:
 
     # ------------------------------------------------------------------ zmiana hasła i usuwanie konta
     def change_password(self, uid: str, old_key, new_key, new_salt, items: list[dict], keep_token: str) -> dict:
-        """Nowe hasło = nowe klucze, więc telefon przesyła cały sejf zaszyfrowany od nowa. Wszystko albo nic."""
-        self._verify(uid, old_key)
-        self._replace_vault(uid, new_key, new_salt, items, keep_token)
-        return self.user(uid)
+        """Nowe hasło = nowe klucze, więc telefon przesyła cały sejf zaszyfrowany od nowa. Wszystko albo nic.
+        Token też jest nowy: karta otwarta przed zmianą ma w pamięci stary klucz i nie może nim już niczego zapisać."""
+        with self.db.transaction() as tx:
+            self._verify(uid, old_key)
+            old = tx.one("SELECT agent FROM auth_sessions WHERE token_hash = ?", (keep_token,))
+            self._replace_vault(uid, new_key, new_salt, items)
+            token = self._new_token(uid, old["agent"] if old else "")
+        return self.user(uid) | {"token": token}
 
-    def _replace_vault(self, uid: str, new_key, new_salt, items: list[dict], keep_token: str | None) -> None:
-        """Nowe hasło, cały sejf pod nowym kluczem, wylogowanie innych urządzeń, unieważniony kod odzyskiwania."""
+    def _replace_vault(self, uid: str, new_key, new_salt, items: list[dict]) -> None:
+        """Nowe hasło, cały sejf pod nowym kluczem, wylogowanie wszystkich urządzeń, unieważniony kod odzyskiwania.
+        Wywoływane w transakcji: zapis do sejfu nie może wejść między sprawdzenie listy elementów a jej podmianę."""
         key = _auth_key(new_key)
         salt = str(new_salt or "").lower()
         if not SALT_RE.match(salt):
@@ -265,7 +270,7 @@ class Accounts:
                 tx.execute("UPDATE vault_items SET iv = ?, data = ?, size = ?, updated = ? WHERE user_id = ? AND item_key = ?",
                            (iv, data, len(data), _now(), uid, k))
             tx.execute("DELETE FROM recovery WHERE user_id = ?", (uid,))       # szyfruje stary klucz - nie otworzy nowego sejfu
-            tx.execute("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash <> ?", (uid, keep_token or ""))
+            tx.execute("DELETE FROM auth_sessions WHERE user_id = ?", (uid,))
 
     # ------------------------------------------------------------------ kod odzyskiwania
     def has_recovery(self, uid: str) -> bool:
@@ -294,16 +299,14 @@ class Accounts:
 
     def _verify_recovery(self, username, recovery_key, ip: str) -> dict:
         self._ip_check(ip)
-        name, key, now = normalize_username(username), _auth_key(recovery_key), _now()
-        row = self.db.one("SELECT u.id, u.failed, u.locked_until, r.verifier, r.verifier_salt, r.iv, r.data FROM users u "
+        # Bez blokady konta: 100-bitowego kodu nie da się zgadnąć, a blokada po cudzych próbach hasła odcinałaby właściciela
+        # i zdradzała, które konta mają kod. Zostaje limit prób z adresu IP.
+        name, key = normalize_username(username), _auth_key(recovery_key)
+        row = self.db.one("SELECT u.id, r.verifier, r.verifier_salt, r.iv, r.data FROM users u "
                           "JOIN recovery r ON r.user_id = u.id WHERE u.username = ?", (name,)) if name else None
-        if row and row["locked_until"] > now:
-            raise AuthError(f"Za dużo nieudanych prób. Spróbuj za {max(1, round((row['locked_until'] - now) / 60))} min.", 429, "locked")
         got = _scrypt(key, row["verifier_salt"] if row else "00" * 16)
         if not row or not hmac.compare_digest(got, row["verifier"]):
             self._ip_fail_add(ip)
-            if row:
-                self._count_failure(row)
             raise AuthError("Nazwa użytkownika albo kod odzyskiwania się nie zgadza.", 401, "bad_recovery")
         return row
 
@@ -314,10 +317,12 @@ class Accounts:
 
     def recovery_reset(self, username, recovery_key, new_key, new_salt, items, ip: str = "?", agent: str = "") -> dict:
         """Nowe hasło na podstawie kodu: ten sam mechanizm co zmiana hasła, a potem zwykłe zalogowanie."""
-        uid = self._verify_recovery(username, recovery_key, ip)["id"]
-        self._replace_vault(uid, new_key, new_salt, items, None)
-        self.db.execute("UPDATE users SET failed = 0, locked_until = 0, last_login = ? WHERE id = ?", (_now(), uid))
-        return {"token": self._new_token(uid, agent), "user": self.user(uid)}
+        with self.db.transaction() as tx:
+            uid = self._verify_recovery(username, recovery_key, ip)["id"]
+            self._replace_vault(uid, new_key, new_salt, items)
+            tx.execute("UPDATE users SET failed = 0, locked_until = 0, last_login = ? WHERE id = ?", (_now(), uid))
+            token = self._new_token(uid, agent)
+        return {"token": token, "user": self.user(uid)}
 
     def delete_user(self, uid: str) -> None:
         with self.db.transaction() as tx:
@@ -358,14 +363,21 @@ class Accounts:
     def vault_list(self, uid: str) -> list[dict]:
         return self.db.all("SELECT item_key AS key, iv, data, size, updated FROM vault_items WHERE user_id = ? ORDER BY item_key", (uid,))
 
-    def vault_put(self, uid: str, key, iv, data) -> dict:
+    def vault_put(self, uid: str, key, iv, data, token_hash: str | None = None) -> dict:
+        """`token_hash`: sesja, która zapisuje. Zmiana hasła usuwa sesje, więc zapis zaszyfrowany starym kluczem jest odrzucany."""
         item = self._check_item(key, iv, data)
-        self._check_quota(uid, [item])
+        with self.db.transaction() as tx:
+            if token_hash and not tx.one("SELECT 1 AS x FROM auth_sessions WHERE token_hash = ?", (token_hash,)):
+                raise AuthError("Hasło zostało zmienione. Zaloguj się ponownie.", 401, "unauthorized")
+            self._check_quota(uid, [item])
+            self._write_item(uid, item)
+        return {"key": item[0], "size": len(item[2])}
+
+    def _write_item(self, uid: str, item: tuple[str, str, str]) -> None:
         self.db.execute("INSERT INTO vault_items (user_id, item_key, iv, data, size, updated) VALUES (?, ?, ?, ?, ?, ?) "
                         "ON CONFLICT (user_id, item_key) DO UPDATE SET iv = excluded.iv, data = excluded.data, "
                         "size = excluded.size, updated = excluded.updated",
                         (uid, item[0], item[1], item[2], len(item[2]), _now()))
-        return {"key": item[0], "size": len(item[2])}
 
     def vault_delete(self, uid: str, key) -> None:
         if not KEY_RE.match(str(key or "")):

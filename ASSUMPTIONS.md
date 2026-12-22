@@ -533,10 +533,18 @@ tu zastosowania.
 - **Przegląd jest „na dziś”** i ignoruje okres analizy; okna w tabeli kończą się na ostatniej sesji, a wynik to zmiana kapitału bez wpłat.
 - **Warto sprawdzić**: progi 14 dni (eksport), 15% (ruch do stop outu), 10% (obsunięcie) są umowne. Same fakty, bez zaleceń.
 - **Dywidendy**: podatek księgowany osobno łączymy z ostatnią wypłatą tego instrumentu sprzed najwyżej 10 dni. Szacunek na rok
-  skaluje wypłaty liczbą sztuk sprzed 3 tygodni przed wypłatą (przybliżenie dnia prawa do dywidendy, którego nie ma w eksporcie).
+  skaluje wypłaty liczbą sztuk z kwoty na akcję w komentarzu XTB, a bez niej największym stanem z 45 dni przed wypłatą (ostrożniej).
 - **Karta pozycji**: rozbicie z tej samej atrybucji co Wyniki; suma kart + odsetki rachunku = wynik całkowity (test).
-- **Kod odzyskiwania**: 100 bitów, te same PBKDF2 + HKDF co hasło, jednorazowy. Serwer nie zdradza, czy konto ma kod, a próby liczą się
-  do wspólnej blokady z logowaniem. Tabela `recovery` powstaje sama przy starcie (`CREATE TABLE IF NOT EXISTS`); starsza wersja aplikacji ją ignoruje.
+- **Kod odzyskiwania**: 100 bitów, te same PBKDF2 + HKDF co hasło, jednorazowy. Serwer nie zdradza, czy konto ma kod.
+  Blokada konta po złych hasłach nie obejmuje kodu (nie da się go zgadnąć, a obcy mógłby odciąć właściciela); zostaje limit prób z adresu IP. Tabela `recovery` powstaje sama przy starcie (`CREATE TABLE IF NOT EXISTS`); starsza wersja aplikacji ją ignoruje.
 - **Najwyżej 2 sesje obliczeń na konto** w pamięci serwera (512 MB); starsza znika, a klient w razie potrzeby odtwarza ją sam.
 - **Motyw** jest ustawieniem urządzenia, poza sejfem. Domyślnie ciemny, żeby aktualizacja nikomu nie zmieniła wyglądu.
 - Jasna paleta serii przeszła kontrolę rozróżnialności dla daltonistów i kontrast co najmniej 3:1 na białym tle.
+- **Zmiana hasła wymienia token** także na urządzeniu, które ją robi. Token pełni rolę wersji klucza: karta otwarta wcześniej ma w pamięci
+  stary klucz i nie może nim już nic zapisać (dawniej jeden taki zapis blokował cały sejf). Sprawdzenie i podmiana są w jednej transakcji.
+- **Odcisk kopii**: z kopią ekranów zapisujemy, z jakich plików i ustawień powstała. Inny odcisk przy połączeniu (zmiana na drugim
+  urządzeniu) czyści kopię - inaczej kwoty w złotych mogłyby być podpisane jako dolary.
+- **Limit sejfu 36 MB** (było 80 MB): zmiana hasła i odzyskiwanie wysyłają cały sejf jednym żądaniem, a limit żądania to 40 MB.
+- **CFD a kurs waluty**: od kursu zależy otwarty wynik CFD, nie nominał. W wartości teraz i w widżecie wynik CFD jest razem z gotówką osobną
+  nogą na kursie; format tekstu widżetu się nie zmienił, ale tekst trzeba udostępnić ponownie, żeby widżet liczył poprawnie.
+- **CAGR** pokazujemy od ok. 11 miesięcy historii; wcześniej roczna stopa z kilku tygodni to przypadkowa, wielka liczba.

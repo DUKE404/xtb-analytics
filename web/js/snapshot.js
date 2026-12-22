@@ -31,10 +31,12 @@ async function run(mode, fn) {
 
 const id = (key) => `snap:${keyring.username}:${key}`;
 
+/** Znacznik chwili: zapis odpowiedzi na zapytanie wysłane przed unieważnieniem kopii jest pomijany. */
+export const mark = () => epoch;
+
 /** Zapisuje obiekt (JSON) pod kluczem. Kopia jest dodatkiem: błąd zapisu niczego nie przerywa. */
-export async function save(key, value) {
-  const mine = epoch;
-  if (!keyring.ready) return;
+export async function save(key, value, mine = epoch) {
+  if (!keyring.ready || mine !== epoch) return;
   try {
     const name = id(key);
     const sealed = await seal(keyring.key, name, { at: Date.now(), value });

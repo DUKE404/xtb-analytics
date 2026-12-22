@@ -138,6 +138,7 @@ def test_dividend_forecast_scales_to_current_quantity():
 
 # --------------------------------------------------------------------------- kod odzyskiwania
 
+IV16 = "A" * 16
 REC = {"salt": "11" * 16, "recovery_key": "ee" * 32, "iv": "AAAAAAAAAAAAAAAA", "data": "QUJDRA=="}
 
 
@@ -180,17 +181,46 @@ def test_recovery_reset_is_single_use_logs_out_others_and_requires_full_vault(ac
     assert old
 
 
-def test_recovery_does_not_reveal_accounts_and_locks_after_failures(account):
+def test_recovery_does_not_reveal_accounts_and_survives_password_lockout(account):
     acc, uid = account
     fake = acc.recovery_params("ola")["salt"]
     assert fake == acc.recovery_params("ola")["salt"] and len(fake) == 32 and acc.recovery_params("nikt")["salt"] != fake
     acc.set_recovery(uid, TEST_KEY, **REC)
-    codes = set()
-    for _ in range(12):
-        with pytest.raises(AuthError) as e:
-            acc.recovery_open("ola", "00" * 32, ip="1.2.3.4")
-        codes.add(e.value.status)
-    assert 429 in codes
+    # ktoś obcy zablokował logowanie złymi hasłami: właściciel z kodem i tak odzyska konto
+    for _ in range(6):
+        with pytest.raises(AuthError):
+            acc.login("ola", "00" * 32, ip="6.6.6.6")
+    with pytest.raises(AuthError) as e:
+        acc.login("ola", TEST_KEY)
+    assert e.value.status == 429 and acc.recovery_open("ola", REC["recovery_key"])["data"] == REC["data"]
+
+    def statuses(name, ip):
+        out = []
+        for _ in range(32):
+            with pytest.raises(AuthError) as e:
+                acc.recovery_open(name, "00" * 32, ip=ip)
+            out.append(e.value.status)
+        return out
+    assert statuses("ola", "1.1.1.1") == statuses("nikt", "2.2.2.2")            # tak samo dla konta z kodem i nieistniejącego
+    assert statuses("ola", "1.1.1.1")[-1] == 429
+
+
+def test_password_change_revokes_every_older_session_and_its_writes(account):
+    """Karta otwarta przed zmianą hasła ma stary klucz: jej zapis zablokowałby cały sejf."""
+    acc, uid = account
+    token = acc._new_token(uid, "karta A")
+    acc.vault_put(uid, "prefs", IV16, "QUJD")
+    who = acc.authenticate(token)
+    out = acc.change_password(uid, TEST_KEY, "aa" * 32, "22" * 16, [{"key": "prefs", "iv": IV16, "data": "WFla"}], who["token_hash"])
+    assert acc.authenticate(token) is None and acc.authenticate(out["token"])["id"] == uid
+    with pytest.raises(AuthError) as e:                                          # zapis, który przeszedł logowanie tuż przed zmianą
+        acc.vault_put(uid, "prefs", IV16, "c3Rhcnk=", who["token_hash"])
+    assert e.value.status == 401 and acc.vault_list(uid)[0]["data"] == "WFla"
+
+
+def test_full_vault_fits_in_one_request():
+    from server import accounts, app
+    assert accounts.MAX_USER_BYTES < app.MAX_UPLOAD_MB * 1024 * 1024 * 0.95      # inaczej nie da się zmienić hasła ani odzyskać konta
 
 
 def test_recovery_endpoints_work_without_login_but_creating_requires_it():
