@@ -10,9 +10,11 @@ from core.position import trades
 from data.cache import Cache
 from data.sample_generator import ensure_sample
 from data.synthetic import SyntheticMarketData
-from server.accounts import AuthError
+from server.accounts import Accounts, AuthError
+from server.db import Database
 from server.sessions import MAX_PER_OWNER, SessionStore
-from tests.helpers import TEST_KEY, TEST_SALT, authed_client, make_accounts
+from tests.helpers import TEST_KEY, TEST_SALT, authed_client
+from tests.test_auth import PG, _fresh_pg
 from tests.test_server import strict_json
 
 
@@ -134,14 +136,15 @@ def test_dividend_forecast_scales_to_current_quantity():
 REC = {"salt": "11" * 16, "recovery_key": "ee" * 32, "iv": "AAAAAAAAAAAAAAAA", "data": "QUJDRA=="}
 
 
-def _account():
-    acc = make_accounts()
-    uid = acc.register("ola", TEST_KEY, TEST_SALT)["user"]["id"]
-    return acc, uid
+@pytest.fixture(params=["sqlite"] + (["postgres"] if PG else []))
+def account(request, tmp_path):
+    acc = Accounts(Database(str(tmp_path / "a.sqlite") if request.param == "sqlite" else _fresh_pg()), secret="s", setup_code="")
+    yield acc, acc.register("ola", TEST_KEY, TEST_SALT)["user"]["id"]
+    acc.db.close()
 
 
-def test_recovery_needs_password_to_create_and_code_to_use():
-    acc, uid = _account()
+def test_recovery_needs_password_to_create_and_code_to_use(account):
+    acc, uid = account
     with pytest.raises(AuthError):
         acc.set_recovery(uid, "00" * 32, **REC)
     assert acc.set_recovery(uid, TEST_KEY, **REC)["recovery"] is True
@@ -154,8 +157,8 @@ def test_recovery_needs_password_to_create_and_code_to_use():
     assert got["data"] == REC["data"] and [i["key"] for i in got["items"]] == ["prefs"]
 
 
-def test_recovery_reset_is_single_use_logs_out_others_and_requires_full_vault():
-    acc, uid = _account()
+def test_recovery_reset_is_single_use_logs_out_others_and_requires_full_vault(account):
+    acc, uid = account
     old = acc._new_token(uid, "stary telefon")
     acc.vault_put(uid, "prefs", "AAAAAAAAAAAAAAAA", "QUJD")
     acc.set_recovery(uid, TEST_KEY, **REC)
@@ -172,8 +175,8 @@ def test_recovery_reset_is_single_use_logs_out_others_and_requires_full_vault():
     assert old
 
 
-def test_recovery_does_not_reveal_accounts_and_locks_after_failures():
-    acc, uid = _account()
+def test_recovery_does_not_reveal_accounts_and_locks_after_failures(account):
+    acc, uid = account
     fake = acc.recovery_params("ola")["salt"]
     assert fake == acc.recovery_params("ola")["salt"] and len(fake) == 32 and acc.recovery_params("nikt")["salt"] != fake
     acc.set_recovery(uid, TEST_KEY, **REC)

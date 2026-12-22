@@ -31,9 +31,10 @@ dokumentacja i opisy commitów są **po polsku**.
   notowania i dane spółek (`providers.py`), dane przykładowe (`synthetic.py`).
 - `server/app.py` – API: sesje analizy, konta (`accounts.py`, `db.py`), sejf, nagłówki bezpieczeństwa (CSP bez inline JS).
 - `server/screens/` – ekrany sterowane z serwera: każdy zwraca listę bloków z `server/blocks.py`
-  (`statement`, `kpis`, `chart`, `table`, `feed`…). Nawigacja i zakładki: `server/screens/__init__.py`.
+  (`statement`, `metrics`, `chart`, `table`, `holdings`, `attention`, `live`…). Nawigacja i zakładki: `server/screens/__init__.py`.
 - `web/` – PWA bez frameworka i bez bundlera (moduły ES): `app.js` (start, nawigacja, pasek okresu),
   `api.js` (sesja, logowanie), `store.js` (ustawienia i pliki w sejfie), `blocks.js` (renderowanie bloków),
+  `snapshot.js` (zaszyfrowana kopia ekranów: szybki start, offline), `theme.js` (motyw, zwykły skrypt w `<head>`),
   `charts.js` (własne wykresy SVG, m.in. wykres liniowy z przybliżaniem), `client.js` (ekrany importu,
   ustawień, logowania). Po zmianie plików z `web/` podbij `VERSION` w `web/sw.js`.
 - Kwoty pokazywane w walucie wybranej przez użytkownika (PLN/USD/EUR); okres analiz (`since`/`until`)

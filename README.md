@@ -13,8 +13,9 @@ Aplikacja jest wyłącznie analityczna. Nie loguje się do konta XTB, nie skład
 
 | Dział | Co tam znajdziesz |
 |---|---|
-| **Przegląd** | 6 kluczowych liczb, krzywa kapitału na tle wpłat, obsunięcie, aktualny skład |
-| **Wyniki** | TWR i XIRR, CAGR, Sharpe, Sortino, Calmar, obsunięcia, beta i alfa; porównanie z WIG20, WIG, S&P 500 i MSCI World w PLN; zwroty miesięczne; atrybucja wyniku na pozycje, sektory, kraje i waluty |
+| **Przegląd** | Wartość portfela teraz i zmiana dnia, „Warto sprawdzić”, wynik w okresach obok indeksu, największe pozycje, 6 kluczowych liczb |
+| **Pozycje** | Lista z cenami, karta każdej pozycji (skąd wziął się wynik, transakcje na wykresie), raporty i wiadomości, wycena spółek |
+| **Wyniki** | TWR i XIRR, CAGR, Sharpe, Sortino, Calmar, obsunięcia, beta i alfa; porównanie z WIG20, WIG, S&P 500 i MSCI World w PLN; zwroty miesięczne; dywidendy; atrybucja wyniku na pozycje, sektory, kraje i waluty |
 | **Ryzyko** | VaR i CVaR 95%/99% na 1 i 10 dni trzema metodami; korelacje i udział pozycji w ryzyku; ekspozycje i koncentracja; czynniki Fama-French; dźwignia i odległość do stop outu na CFD |
 | **Symulacje** | Scenariusze 2008, marzec 2020, 2022 i własne; Monte Carlo na 1/5/10 lat; „co jeśli” przed transakcją; porównanie z portfelami modelowymi |
 | **Rynki** (w „Więcej”) | Rentowności obligacji USA i krzywa (dziś, tydzień i miesiąc temu), spready; indeksy, VIX, waluty i surowce; kalendarz danych makro (głównie USA) |
@@ -170,7 +171,38 @@ i **Konto** (Dane i ustawienia). Pod-zakładki idą od najczęściej oglądanych
 Long / short, Korelacje, Czynniki, Limity, CFD (tylko przy pozycjach CFD).
 
 Okres analizy wybiera się wyłącznie paskiem „Okres” nad treścią. Pasek jest tylko tam, gdzie zmienia wynik - nie ma
-go na ekranach „na dziś” (Pozycje, Rynki), w Podatkach (własny wybór roku) ani w imporcie i ustawieniach.
+go na ekranach „na dziś” (Przegląd, Pozycje, Dywidendy, Rynki), w Podatkach (własny wybór roku) ani w imporcie i ustawieniach.
+
+### Natychmiastowy start i praca bez sieci
+
+Darmowy serwer zasypia po kwadransie bezczynności i wstaje do minuty. Aplikacja nie każe na to czekać: od razu pokazuje
+**ostatnio oglądane ekrany** z pamięci telefonu, a u góry pasek „Łączę z serwerem · dane z dziś, 14:02”. Gdy serwer
+odpowie, liczby się podmienią. Bez sieci zobaczysz te same ekrany; zmiana okresu, waluty, import i ustawienia wymagają
+połączenia. Kopia jest zaszyfrowana kluczem Twojego konta, a wylogowanie ją usuwa.
+
+Po powrocie do otwartej aplikacji odświeżają się notowania (gdy mają ponad 5 minut) i wycena (gdy zmienił się dzień).
+
+### Przegląd
+
+Na górze jest jedna liczba: wartość portfela teraz. **Warto sprawdzić** wymienia najwyżej cztery rzeczy, które wynikają
+z Twoich danych: stary eksport, pozycja bez notowań, mały zapas do stop outu na CFD, brak kodu odzyskiwania, obsunięcie ponad 10%
+albo rekord, niedawne dywidendy, sezon PIT-38. To przypomnienia, nie rekomendacje. **Wynik w okresach** zestawia zysk
+(bez wpłat) i stopę zwrotu z wybranym indeksem. Wykres obsunięcia jest teraz w Wyniki → Statystyki.
+
+### Karta pozycji
+
+Dotknij pozycji na liście. Karta mówi, ile zarobiła od pierwszej transakcji i **z czego**: zmiany ceny, kurs waluty,
+dywidendy, koszty. Pokazuje średnią cenę zakupu, udział w ryzyku portfela, wykres ceny z Twoimi transakcjami i ich listę.
+
+### Dywidendy
+
+**Wyniki → Dywidendy**: wypłaty po podatku u źródła z ostatnich 12 miesięcy, kto płacił, pełna historia i szacunek
+na kolejny rok. Szacunek to wypłaty z ostatniego roku przeliczone na dzisiejszą liczbę sztuk; zakłada, że spółki
+utrzymają dywidendy, a kursy się nie zmienią.
+
+### Motyw
+
+**Więcej → Dane i ustawienia → Ustawienia → Motyw**: ciemny (domyślny), jasny albo systemowy. Zapamiętuje to urządzenie.
 
 ### Wycena na dziś
 
@@ -183,11 +215,11 @@ Transakcji, wpłat i dywidend po dacie raportu aplikacja nie zna - po każdej zm
 W dziale **Pozycje → Dodane ręcznie** dodasz akcje i ETF-y, których nie ma w eksporcie z xStation, np. z innego
 konta maklerskiego albo kupione po dacie eksportu. Podajesz giełdę (waluta ustawia się sama), symbol (AAPL, CDR,
 VWCE), opcjonalnie nazwę, rodzaj (akcja / ETF), liczbę sztuk, cenę zakupu za sztukę i datę zakupu. Dotknięcie
-pozycji na liście pozwala ją zmienić albo usunąć.
+pozycji na liście pozwala ją zmienić albo usunąć; usunięcie można od razu cofnąć.
 
 - Pozycja liczy się jak **dopłata w dniu zakupu**: koszt zakupu wchodzi do wpłat netto, gotówka się nie zmienia.
   Dzięki temu stopa zwrotu portfela się nie przekłamuje, a pozycja jest w wycenie, wynikach, ryzyku, symulacjach,
-  liście pozycji, karcie „Wartość teraz” i widżecie.
+  liście pozycji, wartości na Przeglądzie i widżecie.
 - Wartość liczę z notowań; wpisana cena służy do wpłaty i wyniku od zakupu. Gdy cena mocno odbiega od notowań
   z dnia zakupu (literówka, pensy zamiast funtów), aplikacja pokaże ostrzeżenie.
 - Każda waluta to osobny rachunek **„Ręczne USD”**, **„Ręczne PLN”**… w widoku portfela (przycisk z walutą u góry) -
@@ -198,17 +230,17 @@ pozycji na liście pozwala ją zmienić albo usunąć.
 
 ### Wartość teraz, także przed sesją i po sesji w USA
 
-Na Przeglądzie, pod pierwszym zdaniem, jest karta **Wartość teraz**: skład z raportu wyceniony bieżącymi notowaniami
+Główna liczba na Przeglądzie to skład z raportu wyceniony bieżącymi notowaniami
 i kursami walut. Akcje i ETF-y z USA są wyceniane także **przed sesją** (premarket, od 10:00 czasu polskiego) i **po
 sesji** (after-hours, do 2:00). Karta pokazuje:
 
 - wartość portfela teraz i zmianę od zamknięcia poprzedniej sesji (przed sesją: od wczorajszego zamknięcia),
 - co się teraz dzieje („Przed sesją w USA · 14:35”) i ile z tej zmiany daje sam handel przed lub po sesji,
-- pozycje bez bieżących notowań (te liczy po cenie z raportu).
+- pozycje bez bieżących notowań (te liczy po ostatnim zamknięciu).
 
-Karta dociąga się po otwarciu Przeglądu, więc ekran nie czeka na notowania. Ceny odświeżają się co 5 minut. Tak samo
+Do czasu dociągnięcia notowań widać wycenę z ostatniego zamknięcia, z datą. Ceny odświeżają się co 5 minut. Tak samo
 liczy wartość **widżet** na ekranie głównym telefonu (sam składa wartość z notowań, więc przed sesją też pokazuje
-premarket). Lista w dziale **Pozycje** ma kolumnę **Notowanie** („przed sesją 14:35”, „po sesji 22:10”, „sesja”,
+premarket). Lista w dziale **Pozycje** mówi, skąd jest cena („przed sesją 14:35”, „po sesji 22:10”, „sesja”,
 „dziś”, „zamknięcie 19.12”), a zmiana dnia przed sesją to zmiana od wczorajszego zamknięcia.
 
 Ograniczenia: handel poza sesją jest tylko dla akcji i ETF-ów z giełd w USA - spółki z GPW, Europy, CFD na indeksy
@@ -220,13 +252,16 @@ i statystyki (Wyniki, Ryzyko) nadal liczą się z zamknięć sesji.
 Kliknięcie nagłówka kolumny sortuje tabelę (malejąco → rosnąco → kolejność wyjściowa). Pod tabelą jest
 **Pobierz CSV** - plik otwiera się w Excelu (średnik jako separator, przecinek dziesiętny).
 
-### Pozycje: lista, raporty, wiadomości
+### Pozycje: lista i wydarzenia
 
 Dział **Pozycje** (druga zakładka na dolnym pasku) otwiera się na zakładce **Lista** - to codzienny rzut oka na portfel:
 
-- **Twoje pozycje** - każda pozycja z bieżącą ceną, zmianą dzienną w procentach i w kwocie, wagą w portfelu,
-  wynikiem od ceny zakupu, odległością od szczytu z 52 tygodni i datą najbliższego raportu. Kolejność: według
-  wagi, zmiany dziennej albo terminu raportu. Wzrosty są zielone ze znakiem „+”, spadki czerwone.
+- **Twoje pozycje** - każda pozycja z bieżącą ceną, wartością i zmianą dnia; pasek pod wierszem to udział w portfelu.
+  Kolejność: według wielkości, zmiany dnia albo wyniku od zakupu. Dotknięcie otwiera kartę pozycji.
+- **Pełna tabela** (zwinięta) - wszystkie kolumny, sortowanie i CSV. Kwota zmiany dnia zawiera ruch ceny i waluty.
+
+Zakładka **Wydarzenia**:
+
 - **Najbliższe raporty kwartalne i roczne** - data, za ile dni, którego kwartału dotyczy (według roku
   obrotowego spółki; Q4 to zarazem wyniki roczne), czy data jest potwierdzona, konsensus EPS i przychodów.
 - **Nadchodzące dywidendy** - dzień bez prawa do dywidendy i termin wypłaty.
@@ -237,7 +272,7 @@ pół godziny, terminy co 12 godzin. Gdy bieżącej ceny nie da się pobrać, li
 Lista jest zawsze „na dziś” - nie zależy od wybranego okresu analizy. Skład portfela pochodzi z ostatniego
 eksportu z xStation, więc po transakcjach wgraj nowy plik.
 
-Druga zakładka, **Wycena spółek**, to odwrócony DCF opisany niżej.
+Zakładka **Wycena spółek**, to odwrócony DCF opisany niżej.
 
 ### Rynki: stopy USA, notowania, kalendarz makro
 
@@ -382,8 +417,8 @@ kto wykradnie bazę, nie odczyta portfela.
 - Do obliczeń telefon wysyła odszyfrowane pliki na serwer na czas sesji (do 3 godzin). Serwer trzyma je wtedy
   wyłącznie w pamięci - nie zapisuje na dysk ani do bazy - i kasuje przy wylogowaniu. Kto przejąłby serwer
   w trakcie sesji, mógłby je zobaczyć. Pełne szyfrowanie „end-to-end” wymagałoby liczenia w telefonie.
-- **Zapomniane hasło oznacza utratę sejfu** - nie ma resetu, bo nikt nie zna klucza. Konto zakładasz od nowa
-  i wgrywasz eksporty ponownie (xStation zawsze je wygeneruje).
+- **Zapomniane hasło odzyska tylko kod odzyskiwania**, który zapisujesz sam (patrz niżej). Bez hasła i bez kodu sejf jest
+  stracony, bo nikt inny nie zna klucza: konto zakładasz od nowa i wgrywasz eksporty ponownie.
 - Klucz szyfrowania jest zapamiętany w przeglądarce telefonu (jako klucz, którego nie da się odczytać, tylko
   używać), żeby nie wpisywać hasła przy każdym otwarciu. **Wyloguj** usuwa go z urządzenia - zrób to na cudzym
   lub wspólnym komputerze.
@@ -391,6 +426,19 @@ kto wykradnie bazę, nie odczyta portfela.
 **Logowanie:** sesja wygasa po 30 dniach bez użycia; w bazie są tylko skróty tokenów. Po 5 nieudanych próbach
 konto jest blokowane na 1 minutę, potem coraz dłużej (do 1 godziny); jest też limit prób z jednego adresu.
 „Wyloguj inne urządzenia” i zmiana hasła kończą sesje na pozostałych urządzeniach.
+
+**Kod odzyskiwania** (20 znaków) dostajesz przy zakładaniu konta albo w **Ustawieniach → Utwórz kod odzyskiwania**. Widać go
+raz - zapisz go w menedżerze haseł albo na papierze. Telefon szyfruje nim klucz sejfu; serwer trzyma tylko ten szyfrogram
+i skrót potrzebny do sprawdzenia kodu, a samego kodu nie zna. Na ekranie logowania wybierz „Nie pamiętam hasła albo loginu”,
+podaj login, kod i nowe hasło. Pliki i ustawienia zostają, inne urządzenia są wylogowywane, a kod przestaje działać
+(aplikacja od razu pokaże nowy). Zmiana hasła też unieważnia kod.
+
+**Utracone hasło bez kodu:**
+- Zwykłe konto: administrator widzi loginy w Ustawieniach → Zaproszenia i konta; może usunąć konto i wysłać nowy kod zaproszenia.
+- Jedyny administrator: w panelu Neon (SQL Editor) `SELECT username FROM users;` pokaże login. Hasła nie da się odczytać.
+  Żeby zacząć od nowa, usuń konto razem z jego sejfem - **nieodwracalnie** - poleceniami `DELETE FROM vault_items;`,
+  `DELETE FROM auth_sessions;`, `DELETE FROM recovery;`, `DELETE FROM users;` (usuwają **wszystkie** konta w tej instalacji).
+  Aplikacja poprosi wtedy o założenie pierwszego konta kodem konfiguracji (`APP_PASSWORD` z Render).
 
 **Serwer:** połączenie tylko przez HTTPS (Render), nagłówki CSP, HSTS, X-Frame-Options; aplikacja ładuje
 wyłącznie własne skrypty. Sesja analizy należy do konta - inne konto jej nie zobaczy nawet ze znanym
@@ -428,7 +476,7 @@ tests/    pytest: silnik, API, interfejs w przeglądarce (Playwright)
 
 ## Znane ograniczenia
 
-- **Konta**: brak weryfikacji dwuetapowej i resetu hasła (to drugie celowo - patrz Prywatność). Darmowy Neon
+- **Konta**: brak weryfikacji dwuetapowej. Hasło odzyskasz tylko własnym kodem odzyskiwania (patrz Prywatność). Darmowy Neon
   usypia bazę po kilku minutach bezczynności; pierwsze logowanie po przerwie trwa wtedy sekundę-dwie dłużej.
   Limit sejfu: 80 MB i 60 plików na konto, darmowy Neon mieści 1 GB na projekt.
 
@@ -500,7 +548,7 @@ tests/    pytest: silnik, API, interfejs w przeglądarce (Playwright)
 
 **Aplikacja**
 
-- Obliczenia wymagają połączenia z serwerem. Bez sieci otworzy się tylko powłoka aplikacji.
+- Obliczenia wymagają połączenia z serwerem. Bez sieci widać tylko ekrany oglądane wcześniej, w stanie z ostatniego połączenia.
 - Sesje żyją w pamięci serwera (do 6 naraz, 3 godziny bezczynności). Po restarcie telefon odtwarza sesję sam
   z zapisanego pliku.
 - iPhone może po dłuższym nieużywaniu wyczyścić pamięć strony - wtedy trzeba wgrać eksport ponownie.

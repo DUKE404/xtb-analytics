@@ -22,7 +22,7 @@ IV = "AAAAAAAAAAAAAAAA"
 def _fresh_pg():
     import psycopg
     with psycopg.connect(PG, autocommit=True) as c:
-        for t in ("vault_items", "auth_sessions", "invites", "users"):
+        for t in ("recovery", "vault_items", "auth_sessions", "invites", "users"):
             c.execute(f"DROP TABLE IF EXISTS {t}")
     return PG
 

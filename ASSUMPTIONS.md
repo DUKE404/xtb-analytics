@@ -347,7 +347,7 @@ kluczem z hasła użytkownika.
 - **Pierwsze konto** wymaga kodu konfiguracji = dotychczasowe `APP_PASSWORD` (gdy ustawione). Bez tego ktoś mógłby
   założyć konto administratora na świeżo wdrożonym serwerze przed właścicielem. Każde następne - jednorazowy kod
   zaproszenia (60 bitów, w bazie tylko skrót, ważny 7 dni).
-- **Brak resetu hasła** - konsekwencja szyfrowania kluczem z hasła; utrata danych jest odwracalna (ponowny eksport).
+- **Brak resetu hasła przez administratora** - konsekwencja szyfrowania kluczem z hasła. Od 2.0 jest kod odzyskiwania (niżej).
 - **Zmiana hasła** szyfruje cały sejf od nowa w telefonie i podmienia go w jednej transakcji; serwer sprawdza,
   że przyszły dokładnie te same elementy, które ma (inaczej 409 - sejf zmienił się w trakcie).
 - **Ustawienia** (tryb, poprawki tickerów, waluta, okres, rachunki) są w sejfie; przy konflikcie wygrywa nowsza
@@ -520,3 +520,23 @@ tu zastosowania.
   ucinana), ilość i cena > 0 (przecinek dozwolony), data 1990…dziś, do 100 pozycji. Nowa waluta = nowy rachunek
   od razu wliczony; rachunek odznaczony wcześniej zostaje odznaczony po edycji.
 
+
+### Wersja 2.0
+- **Kopia ekranów w telefonie** (`web/js/snapshot.js`): gotowe odpowiedzi serwera, zaszyfrowane kluczem sejfu, w osobnej bazie
+  IndexedDB. Zapisywane są ekrany w domyślnym ustawieniu kontrolek. Zmiana danych lub widoku czyści całość (prościej i pewniej
+  niż wersjonowanie); licznik `epoch` nie dopuszcza do zapisania odpowiedzi sprzed zmiany. Service worker dalej nie dotyka `/api`.
+- W trybie kopii nic nie wysyłamy i nie zmieniamy ustawień; pasek zawsze podaje datę danych. Zdarzenia `online`
+  i powrót do aplikacji same wznawiają połączenie. Nowa wersja nie przeładowuje strony, gdy ktoś coś wpisuje.
+- **Wartość teraz a skala cen**: mnożnik liczymy z ceny w skali źródła, nie z ceny dopasowanej do transakcji.
+- **Bufor notowań**: cena pobrana przed końcem dnia UTC jest uznawana za tymczasową i pobierana ponownie następnego dnia.
+- **Jedna zmiana dnia**: lista, karta i Przegląd biorą ją z `live_value` (cena i kurs waluty).
+- **Przegląd jest „na dziś”** i ignoruje okres analizy; okna w tabeli kończą się na ostatniej sesji, a wynik to zmiana kapitału bez wpłat.
+- **Warto sprawdzić**: progi 14 dni (eksport), 15% (ruch do stop outu), 10% (obsunięcie) są umowne. Same fakty, bez zaleceń.
+- **Dywidendy**: podatek księgowany osobno łączymy z ostatnią wypłatą tego instrumentu sprzed najwyżej 10 dni. Szacunek na rok
+  skaluje wypłaty liczbą sztuk sprzed 3 tygodni przed wypłatą (przybliżenie dnia prawa do dywidendy, którego nie ma w eksporcie).
+- **Karta pozycji**: rozbicie z tej samej atrybucji co Wyniki; suma kart + odsetki rachunku = wynik całkowity (test).
+- **Kod odzyskiwania**: 100 bitów, te same PBKDF2 + HKDF co hasło, jednorazowy. Serwer nie zdradza, czy konto ma kod, a próby liczą się
+  do wspólnej blokady z logowaniem. Tabela `recovery` powstaje sama przy starcie (`CREATE TABLE IF NOT EXISTS`); starsza wersja aplikacji ją ignoruje.
+- **Najwyżej 2 sesje obliczeń na konto** w pamięci serwera (512 MB); starsza znika, a klient w razie potrzeby odtwarza ją sam.
+- **Motyw** jest ustawieniem urządzenia, poza sejfem. Domyślnie ciemny, żeby aktualizacja nikomu nie zmieniła wyglądu.
+- Jasna paleta serii przeszła kontrolę rozróżnialności dla daltonistów i kontrast co najmniej 3:1 na białym tle.
