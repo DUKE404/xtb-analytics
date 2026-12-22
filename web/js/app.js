@@ -6,7 +6,7 @@ import { aiView, errorNote, resetChat, importView, loginView, manualView, mappin
 import { el, fmtDate, scrollHints } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
-const main = $("main"), tabsEl = $("tabs"), subnav = $("subnav"), barTitle = $("bar-title"), barMeta = $("bar-meta");
+const main = $("main"), sync = $("sync"), tabsEl = $("tabs"), subnav = $("subnav"), barTitle = $("bar-title"), barMeta = $("bar-meta");
 
 const ICONS = {
   home: "M4 11.5 12 5l8 6.5M6.5 10v9h11v-9",
@@ -45,8 +45,17 @@ const MOVED_SECTIONS = { fund: ["perf", ""], settings: ["import", "settings"] };
 const MOVED_SCREENS = { "fund-tearsheet": "perf-summary" };
 
 function parseRoute() {
-  const [sec, scr] = location.hash.replace(/^#\/?/, "").split("/");
-  return { sec: sec || "", scr: scr || "" };
+  const [sec, scr, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  let value = "";
+  try { value = decodeURIComponent(arg || ""); } catch { /* uszkodzony adres */ }
+  return { sec: sec || "", scr: scr || "", arg: value };
+}
+
+/** Przejście z treści ekranu: adres "dział/ekran" i opcjonalne ustawienia kontrolek tego ekranu. */
+function follow(to, params = null) {
+  const [sec, scr = ""] = to.split("/");
+  if (params) screenParams.set(scr, { ...(screenParams.get(scr) || {}), ...params });
+  go(sec, scr);
 }
 
 function go(sec, scr = "") {
@@ -90,7 +99,7 @@ function drawTabs(activeId, sectionId = activeId) {
 function drawViewbar() {
   const bar = $("viewbar");
   const s = api.state.session;
-  if (!s || !s.since_choices || noPeriod) { bar.hidden = true; return; }
+  if (!s || !s.since_choices || noPeriod || api.state.stale) { bar.hidden = true; return; }
   const custom = !!s.until || (!!s.since && !(s.since in PERIOD_SHORT));
   const apply = async (view, btn) => {
     bar.querySelectorAll("button").forEach((b) => { b.disabled = true; });
@@ -117,7 +126,16 @@ function drawViewbar() {
 }
 
 function drawSubnav(section, activeScreen) {
-  const list = section?.screens || [];
+  const all = section?.screens || [];
+  const card = all.find((s) => s.id === activeScreen && s.hidden);
+  const list = all.filter((s) => !s.hidden);
+  if (card) {                                   // karta otwarta z listy: zamiast pod-zakładek droga powrotna
+    const back = el("button", { type: "button", class: "back" }, section.label);
+    back.addEventListener("click", () => { if (cameFrom) history.back(); else go(section.id); });
+    subnav.replaceChildren(back);
+    subnav.hidden = false;
+    return;
+  }
   if (list.length < 2) { subnav.hidden = true; subnav.replaceChildren(); return; }
   subnav.replaceChildren(...list.map((s) => {
     const b = el("button", { type: "button", "aria-current": s.id === activeScreen ? "page" : null }, s.label);
@@ -140,9 +158,10 @@ function drawBar(titleText) {
   const accounts = s.accounts || [];
   const chosen = accounts.filter((a) => a.selected).length;
   const what = [accounts.length > 1 ? `${chosen} z ${accounts.length} rachunków` : null, s.base,
-    s.exclude_cfd ? "bez CFD" : null, periodLabel(s) || null].filter(Boolean).join(" · ");
+    s.exclude_cfd ? "bez CFD" : null, noPeriod ? null : periodLabel(s) || null].filter(Boolean).join(" · ");
   const pick = el("button", { class: "view-btn", type: "button", "aria-label": `Widok portfela: ${what}` }, what);
   pick.addEventListener("click", () => viewSheet(reloadAll));
+  pick.disabled = !!api.state.stale;
   barMeta.append(pick, el("div", { class: s.is_demo ? "demo" : null }, s.is_demo ? "dane przykładowe"
     : s.report_date && String(s.report_date).slice(0, 10) < String(s.as_of).slice(0, 10)
       ? `wycena ${fmtDate(s.as_of).slice(0, 5)} · skład z ${fmtDate(s.report_date).slice(0, 5)}` : `stan na ${fmtDate(s.as_of)}`));
@@ -162,8 +181,8 @@ const calm = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: red
 /** Nowy ekran z krótkim przenikaniem (View Transitions), gdy przeglądarka je zna i użytkownik nie ogranicza ruchu.
  *  Fokus: jeśli element z fokusem zniknął razem ze starym ekranem, fokus trafia na <main>, żeby czytnik ekranu
  *  i klawiatura nie zostały w próżni. */
-function showScreen(node, token) {
-  const swap = () => { if (token === loadToken) show(node); };
+function showScreen(node, token, y = 0) {
+  const swap = () => { if (token === loadToken) { show(node); window.scrollTo(0, y); } };
   const refocus = () => {
     if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
       main.focus({ preventScroll: true });
@@ -180,6 +199,10 @@ function showScreen(node, token) {
 }
 
 function showLogin() {
+  ++loadToken;
+  api.state.stale = null;
+  delete document.documentElement.dataset.stale;
+  syncState();
   tabsEl.hidden = true;
   subnav.hidden = true;
   const vb = document.getElementById("viewbar");
@@ -190,50 +213,77 @@ function showLogin() {
 
 function reloadAll() {
   screenParams.clear();
+  shownAt = 0;
   resetChat();        // inne dane = nowa rozmowa
   route();
 }
 
-async function loadServerScreen(name) {
+/** `arg`: symbol na karcie pozycji. `soft`: odświeżenie w tle - stary widok zostaje, także gdy zapytanie się nie uda.
+ *  `y`: miejsce przewinięcia przy powrocie do ekranu. */
+async function loadServerScreen(name, { arg = "", soft = false, y: restore = 0 } = {}) {
   const token = ++loadToken;
-  const had = main.querySelector(".screen:not(.skeleton)") && main.dataset.screen === name;
-  if (had) main.classList.add("is-loading"); else show(skeleton());   // przy zmianie parametrów trzymamy poprzedni widok
-  main.dataset.screen = name;
+  const key = arg ? `${name}/${arg}` : name;
+  const had = main.querySelector(".screen:not(.skeleton):not(.waiting)") && main.dataset.screen === key;
+  if (had) { if (!soft) main.classList.add("is-loading"); } else show(skeleton());   // przy zmianie parametrów trzymamy poprzedni widok
+  main.dataset.screen = key;
   try {
-    const payload = await api.screen(name, screenParams.get(name) || {});
+    const payload = await api.screen(name, arg ? { symbol: arg } : screenParams.get(name) || {});
     if (token !== loadToken) return;
-    const y = had ? window.scrollY : 0;
-    (had ? (n) => show(n) : (n) => showScreen(n, token))(renderScreen(payload, {
+    if (soft && had && busy()) {                 // użytkownik coś wpisuje: nie podmieniaj ekranu, tylko daj znać
+      return syncState(null, "Są nowsze dane", { label: "Pokaż", run: () => { syncState(); loadServerScreen(name, { arg }); } });
+    }
+    shownAt = Date.now();
+    if (arg && payload.title) barTitle.textContent = payload.title;
+    if (payload.savedAt) syncState(payload.savedAt);
+    const y = had ? window.scrollY : restore;
+    (had ? (n) => show(n) : (n) => showScreen(n, token, y))(renderScreen(payload, {
       onParams: (patch) => {
         screenParams.set(name, { ...(screenParams.get(name) || {}), ...patch });
         loadServerScreen(name);
       },
-      onFetch: (path) => api.get(path),
+      onLive: (path) => api.live(path),
+      onGo: follow,
       onDownload: async (path, filename, btn) => {
         btn.disabled = true;
         try { await api.download(path, filename); } catch (err) { btn.after(errorNote(err)); } finally { btn.disabled = false; }
       },
     }));
     drawBar(barTitle.textContent);
-    window.scrollTo(0, y);
+    if (had) window.scrollTo(0, y);
   } catch (err) {
     if (token !== loadToken) return;
     if (err.status === 401) return showLogin();
+    if (err.code === "not_ready") return show(waiting(err.message));
+    if (soft && had && api.isTransient(err)) return syncState(shownAt, "Nie udało się odświeżyć");
     if (err.code === "no_screen") {
       // ekran zniknął po wdrożeniu nowej wersji: przeładuj aplikację albo wróć na Przegląd
       if (await api.newerBuild()) return location.reload();
       return go("overview");
     }
     const retry = el("button", { class: "btn quiet", type: "button" }, "Spróbuj ponownie");
-    retry.addEventListener("click", () => loadServerScreen(name));
+    retry.addEventListener("click", () => loadServerScreen(name, { arg }));
     show(el("div", { class: "screen" }, errorNote(err), retry));
   }
 }
 
-function route() {
+// ---- miejsce w historii: powrót z karty pozycji ma trafić w to samo miejsce listy
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+const scrolls = new Map();
+let entry = 0, lastEntry = 0, cameFrom = false;
+
+function onHashChange() {
+  scrolls.set(entry, window.scrollY);
+  const back = typeof history.state?.n === "number";          // wpis już odwiedzony = „wstecz” albo „dalej”
+  cameFrom = !back;
+  if (!back) history.replaceState({ n: ++lastEntry }, "");
+  entry = history.state.n;
+  route({ y: back ? scrolls.get(entry) || 0 : 0 });
+}
+
+function route({ y = 0, soft = false } = {}) {
   if (!api.state.health || !api.state.session) return;
   const { tabs, more, all } = sections();
-  let { sec, scr } = parseRoute();
+  let { sec, scr, arg } = parseRoute();
   ++loadToken;
   if (MOVED_SECTIONS[sec]) { scr = scr || MOVED_SECTIONS[sec][1]; sec = MOVED_SECTIONS[sec][0]; }
   if (MOVED_SCREENS[scr]) scr = MOVED_SCREENS[scr];
@@ -243,6 +293,7 @@ function route() {
   }
 
   noPeriod = sec === "more";
+  main.toggleAttribute("data-noperiod", noPeriod);
   if (sec === "more") {
     drawTabs("more");
     drawSubnav(null);
@@ -257,13 +308,16 @@ function route() {
   const screens = section.screens || [{ id: section.id, label: section.label }];
   const screen = screens.find((s) => s.id === scr) || screens[0];
   noPeriod = !!(section.noperiod || screen.noperiod);
+  main.toggleAttribute("data-noperiod", noPeriod);
+  if (!screen.hidden) arg = "";
   const inMore = more.includes(section);
   drawTabs(inMore ? "more" : section.id, section.id);
   drawSubnav(section, screen.id);
-  drawBar(section.label);
+  if (!soft || !arg) drawBar(section.label);
 
   if (CLIENT_SCREENS.has(screen.id)) {
     main.dataset.screen = screen.id;
+    if (api.state.stale) return show(waiting("Ten ekran wymaga połączenia z serwerem."));
     const view = screen.id === "import" ? importView(route, reloadAll)
       : screen.id === "manual" ? manualView(reloadAll, () => go("import", "import"))
       : screen.id === "mapping" ? mappingView(reloadAll)
@@ -273,15 +327,89 @@ function route() {
     window.scrollTo(0, 0);
     return;
   }
-  loadServerScreen(screen.id);
+  loadServerScreen(screen.id, { arg, soft, y });
+}
+
+// ---- pasek stanu: kopia z telefonu, brak sieci, nowa wersja
+
+function stamp(ms) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const same = d.toDateString() === new Date().toDateString();
+  return same ? `z dziś, ${time}` : `z ${d.toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit" })}, ${time}`;
+}
+
+/** `at`: z kiedy są pokazane liczby; `problem`: dlaczego nie są świeższe (wtedy jest też przycisk ponowienia). */
+function syncState(at = null, problem = "", action = null) {
+  if (!at && !problem) { sync.hidden = true; sync.replaceChildren(); return; }
+  if (api.state.stale) api.state.stale.at = at || api.state.stale.at;
+  const offline = navigator.onLine === false;
+  const text = problem || (offline ? "Brak sieci" : api.state.stale?.error || "Łączę z serwerem");
+  const failed = !!problem || offline || !!api.state.stale?.error;
+  const parts = [failed ? null : el("span", { class: "pulse" }), at ? `${text} · dane ${stamp(at)}` : text];
+  if (failed && !offline) {
+    const btn = el("button", { type: "button", class: "link-btn" }, action?.label || "Ponów");
+    btn.addEventListener("click", action?.run || (() => (api.state.stale ? connect() : refresh())));
+    parts.push(btn);
+  }
+  sync.replaceChildren(...parts.filter(Boolean));
+  sync.hidden = false;
+}
+
+/** Zastępuje ekran, którego nie da się jeszcze pokazać; gdy serwer odpowie, `route()` narysuje właściwy. */
+function waiting(text) {
+  return el("div", { class: "screen waiting" }, el("section", { class: "statement" }, el("p", {}, text),
+    el("p", { class: "sub" }, navigator.onLine === false ? "Pojawi się, gdy telefon odzyska sieć." : "Pojawi się za chwilę, gdy serwer odpowie.")));
+}
+
+/** Użytkownik coś wpisuje albo ma otwarty arkusz: nie wolno mu teraz podmienić ani przeładować ekranu. */
+function busy() {
+  if (document.querySelector("dialog[open]")) return true;
+  const a = document.activeElement;
+  if (a && main.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return true;
+  return [...main.querySelectorAll("input:not([type=range]):not([type=checkbox]), textarea:not([readonly])")].some((i) => i.type !== "file" && i.value !== i.defaultValue);
+}
+
+const LIVE_SCREENS = new Set(["overview", "companies-list", "position", "markets-quotes"]);
+const FRESH_MS = 5 * 60 * 1000, SESSION_MS = 3 * 3600 * 1000;
+let shownAt = 0, refreshing = false;
+
+/** Powrót do otwartej aplikacji: nowa wersja, wycena z nowego dnia albo świeższe notowania - bez gubienia wpisanych danych. */
+async function refresh() {
+  if (!api.state.health || !api.state.session || api.state.stale || refreshing || busy()) return;
+  refreshing = true;
+  try {
+    if (await api.newerBuild()) {
+      if (!busy()) return location.reload();
+      return syncState(null, "Jest nowa wersja aplikacji", { label: "Odśwież", run: () => location.reload() });
+    }
+    const born = api.state.createdAt;
+    const old = Date.now() - born > SESSION_MS || new Date(born).toDateString() !== new Date().toDateString();
+    const cur = (main.dataset.screen || "").split("/")[0];
+    if (!old && (Date.now() - shownAt < FRESH_MS || !LIVE_SCREENS.has(cur))) return syncState();
+    if (old && !api.state.preview) await api.createSession();
+    syncState();
+    if (busy() || CLIENT_SCREENS.has(cur)) return;
+    route({ y: window.scrollY, soft: true });
+  } catch (err) {
+    if (err.status === 401) return showLogin();
+    syncState(shownAt || api.state.createdAt, "Nie udało się odświeżyć");
+  } finally { refreshing = false; }
 }
 
 function bootMessage(text, sub = "") {
   show(el("div", { class: "boot" }, el("p", { class: "boot-line" }, el("span", { class: "pulse" }), text), sub ? el("p", { class: "boot-sub" }, sub) : null));
 }
 
+/** Serwer odpowiada i portfel jest policzony: koniec z kopią, ekran rysuje się z aktualnych danych. */
+function live() {
+  delete document.documentElement.dataset.stale;
+  syncState();
+  route({ y: window.scrollY, soft: true });
+}
+
 async function start() {
-  bootMessage("Przeliczam portfel…", "Odtwarzam historię dzień po dniu i liczę ryzyko.");
+  if (!api.state.stale) bootMessage("Przeliczam portfel…", "Odtwarzam historię dzień po dniu i liczę ryzyko.");
   let err = null;
   // zerwane połączenie (np. telefon uśpił kartę podczas budzenia serwera) - spróbuj jeszcze dwa razy
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -293,11 +421,13 @@ async function start() {
       err = e;
       if (e.status === 401) return showLogin();
       if (!api.isTransient(e)) break;
-      bootMessage("Ponawiam połączenie…", "Serwer albo sieć chwilowo nie odpowiada.");
+      if (!api.state.stale) bootMessage("Ponawiam połączenie…", "Serwer albo sieć chwilowo nie odpowiada.");
       try { await api.waitForServer(() => {}); } catch { break; }
     }
   }
-  if (!err) return route();
+  if (!err) return live();
+  if (api.state.stale && api.isTransient(err)) return disconnected(err);
+  delete document.documentElement.dataset.stale;
   const retry = el("button", { class: "btn quiet", type: "button" }, "Spróbuj ponownie");
   retry.addEventListener("click", start);
   if (api.state.mode === "upload" && !api.isTransient(err)) {
@@ -305,12 +435,19 @@ async function start() {
     // trybu: pliki zostają w sejfie i przy następnym starcie aplikacja znów spróbuje je wczytać
     try { await api.previewDemo(); } catch { /* obsłużone niżej */ }
     if (api.state.session) {
+      syncState();
       route();
       main.prepend(el("div", {}, errorNote(new Error(`Nie udało się przeliczyć Twojego portfela: ${err.message}\nNa razie pokazuję dane przykładowe. Twoje pliki są dalej w sejfie.`)), retry));
       return;
     }
   }
+  syncState();
   show(el("div", { class: "screen" }, errorNote(err), retry));
+}
+
+function disconnected(err) {
+  api.state.stale.error = api.isTransient(err) ? "Serwer nie odpowiada" : "Nie udało się połączyć";
+  syncState(api.state.stale.at);
 }
 
 async function boot() {
@@ -318,7 +455,13 @@ async function boot() {
     navigator.serviceWorker.register("/sw.js").catch(() => { /* aplikacja działa także bez trybu offline */ });
   }
   if (!boot.wired) {
-    window.addEventListener("hashchange", route);
+    entry = typeof history.state?.n === "number" ? history.state.n : 0;
+    lastEntry = Math.max(entry, Number(sessionStorage.getItem("xtba-entry")) || 0);
+    history.replaceState({ n: entry }, "");
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("pagehide", () => { try { sessionStorage.setItem("xtba-entry", String(lastEntry)); } catch { /* nic */ } });
+    window.addEventListener("online", () => { if (api.state.stale) connect(); else refresh(); });
+    window.addEventListener("offline", () => syncState(api.state.stale?.at || shownAt || null, api.state.stale ? "" : "Brak sieci"));
     // „Ustaw jako okres analiz” pod przybliżonym wykresem: zakres z wykresu staje się okresem wszystkich analiz
     main.addEventListener("chart-period", async (evt) => {
       const btn = evt.target.querySelector?.(".as-period");
@@ -326,34 +469,62 @@ async function boot() {
       try { await api.setView({ since: evt.detail.since, until: evt.detail.until }); reloadAll(); }
       catch (err) { main.prepend(errorNote(err)); if (btn) { btn.disabled = false; btn.textContent = "Ustaw jako okres analiz"; } }
     });
-    // aplikacja z ekranu głównego bywa otwarta tygodniami: po powrocie do niej sprawdź, czy nie ma nowej wersji
-    document.addEventListener("visibilitychange", async () => {
-      if (document.visibilityState === "visible" && api.state.health && await api.newerBuild()) location.reload();
+    // aplikacja z ekranu głównego bywa otwarta tygodniami: po powrocie do niej odśwież wersję, wycenę i notowania
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      if (api.state.stale) connect(); else refresh();
     });
     boot.wired = true;
   }
+  // kopia z telefonu od razu na ekran; połączenie i przeliczenie idą w tle
+  if (await api.openSnapshot()) {
+    document.documentElement.dataset.stale = "1";
+    syncState(api.state.stale.at);
+    route();
+  }
+  return connect();
+}
+
+let connecting = false;
+
+async function connect() {
+  if (connecting) return;
+  connecting = true;
+  if (api.state.stale) { delete api.state.stale.error; syncState(api.state.stale.at); }
+  try { await reach(); } finally { connecting = false; }
+}
+
+async function reach() {
+  const known = api.state.stale ? api.state.health?.build : null;
   try {
     await api.waitForServer((sec) => {
-      if (sec >= 3) bootMessage("Budzę serwer…", `Darmowa instancja zasypia po kwadransie bezczynności. Zwykle wstaje w niecałą minutę (${sec} s).`);
+      if (!api.state.stale && sec >= 3) bootMessage("Budzę serwer…", `Darmowa instancja zasypia po kwadransie bezczynności. Zwykle wstaje w niecałą minutę (${sec} s).`);
     });
   } catch (err) {
+    if (api.state.stale) return disconnected(err);
     const retry = el("button", { class: "btn quiet", type: "button" }, "Spróbuj ponownie");
-    retry.addEventListener("click", () => { bootMessage("Łączę z serwerem…"); boot(); });
+    retry.addEventListener("click", () => { bootMessage("Łączę z serwerem…"); connect(); });
     show(el("div", { class: "screen" }, el("div", { style: "height:22vh" }), errorNote(err), retry));
     return;
+  }
+  if (known && known !== api.state.health.build) {
+    // serwer ma nowszą wersję niż ta, z której pochodzi kopia: usuń kopię i wczytaj nową aplikację
+    await api.dropSnapshot();
+    return location.reload();
   }
   let ok = false;
   try {
     ok = await api.restore();
   } catch (err) {
     if (err.code === "vault_key") return showLogin();
+    if (api.state.stale) return disconnected(err);
     const retry = el("button", { class: "btn quiet", type: "button" }, "Spróbuj ponownie");
-    retry.addEventListener("click", () => { bootMessage("Łączę z serwerem…"); boot(); });
+    retry.addEventListener("click", () => { bootMessage("Łączę z serwerem…"); connect(); });
     show(el("div", { class: "screen" }, el("div", { style: "height:22vh" }), errorNote(err), retry));
     return;
   }
   if (!ok) return showLogin();
-  start();
+  await start();
 }
 
 boot();

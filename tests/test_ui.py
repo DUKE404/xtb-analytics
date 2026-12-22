@@ -110,6 +110,7 @@ def new_page(browser, base_url, **kw):
 
 def wait_ready(pg):
     pg.wait_for_selector("#tabs:not([hidden])", timeout=60000)
+    pg.wait_for_selector("html:not([data-stale])", state="attached", timeout=60000)       # koniec pracy na kopii z telefonu
     pg.wait_for_selector("main:not(.is-loading) .screen:not(.skeleton)", timeout=60000)
     pg.wait_for_selector("html:not([data-transition])", state="attached", timeout=10000)   # koniec przenikania ekranów
     pg.wait_for_timeout(150)   # wykresy rysują się w następnej klatce
@@ -126,11 +127,17 @@ def nav_from_health(pg, base_url):
     return pg.request.get(base_url + "/api/health").json()["nav"]
 
 
+def assert_overview(pg):
+    assert "Wartość portfela" in pg.inner_text(".blk-live") and "zł" in pg.inner_text(".live-value")
+    assert "przy" in pg.inner_text(".statement") and "19 dni na 20" in pg.inner_text("main").replace("\u00a0", " ")
+
+
 def test_overview_loads_with_statement_and_six_numbers(page):
     assert page.inner_text("#bar-title") == "Przegląd"
-    assert "Portfel jest wart" in page.inner_text(".statement") and "19 dni na 20" in page.inner_text(".statement")
+    assert_overview(page)
     assert page.locator(".ledger").first.locator("li").count() == 6
-    assert page.locator(".chart svg").count() >= 2
+    assert page.locator(".chart svg").count() >= 2 and page.locator(".holding").count() == 5
+    assert not page.locator("#viewbar").is_visible()                            # Przegląd jest zawsze „na dziś”
     assert "dane przykładowe" in page.inner_text("#bar-meta")
     assert page.locator("#tabs button:visible").count() <= 5
     shot(page, "01-overview")
@@ -141,7 +148,7 @@ def test_overview_live_value_with_premarket(page):
     """Karta „Wartość teraz” dociąga się po narysowaniu Przeglądu; w demo akcje z USA mają premarket."""
     page.wait_for_selector(".blk-live:not(.is-loading) .session-pill", timeout=30000)
     card = page.inner_text(".blk-live")
-    assert "Wartość teraz" in card and "zł" in card and "Przed sesją w USA" in card
+    assert "Wartość portfela" in card and "zł" in card and "Przed sesją w USA" in card
     assert "od wczorajszego zamknięcia" in card and "Sam handel przed sesją" in card
     shot(page, "02-overview-live", full=False)
     assert not page.errors, page.errors
@@ -163,7 +170,7 @@ def test_every_screen_renders_without_errors(page, base_url):
     visited = 0
     for section in nav["tabs"] + nav["more"]:
         for scr in section.get("screens") or [{"id": section["id"]}]:
-            page.goto(f"{base_url}/#/{section['id']}/{scr['id']}")
+            page.goto(f"{base_url}/#/{section['id']}/{scr['id']}" + ("/AAPL.US" if scr.get("hidden") else ""))
             wait_ready(page)
             assert page.locator(".note.error").count() == 0, f"{scr['id']}: {page.inner_text('.note.error')}"
             assert page.locator("text=Nieznany blok").count() == 0 and page.locator("text=Nieznany typ wykresu").count() == 0
@@ -198,7 +205,7 @@ def test_bottom_bar_and_moved_addresses(page, base_url):
     assert labels == ["Przegląd", "Pozycje", "Wyniki", "Ryzyko", "Więcej"]
     page.locator("#tabs button", has_text="Pozycje").tap()
     wait_ready(page)
-    assert page.inner_text("#bar-title") == "Pozycje" and page.locator("table.data").count() >= 1
+    assert page.inner_text("#bar-title") == "Pozycje" and page.locator(".holding").count() == 13
     assert not page.locator("#viewbar").is_visible()                            # lista jest „na dziś”, bez paska okresu
     # stare adresy (zakładki w przeglądarce, skróty) trafiają w nowe miejsca
     for old, title, sub in (("#/fund/fund-longshort", "Ryzyko", "Long / short"), ("#/fund", "Wyniki", "Statystyki"),
@@ -219,6 +226,8 @@ def test_bottom_bar_and_moved_addresses(page, base_url):
 def test_table_sort_by_header_and_csv_export(page, base_url):
     page.goto(base_url + "/#/companies")
     wait_ready(page)
+    page.locator("summary", has_text="Pełna tabela").tap()
+    page.wait_for_timeout(400)
     table = page.locator("table.data").first
     col = lambda: [t.replace("\u2212", "-").replace("%", "").replace(",", ".").replace("+", "")
                    for t in table.locator("tbody tr td:nth-child(3)").all_inner_texts()]
@@ -236,7 +245,7 @@ def test_table_sort_by_header_and_csv_export(page, base_url):
     assert names == sorted(names, key=str.casefold)
     with page.expect_download() as dl:
         page.locator(".csv-btn").first.click()
-    assert dl.value.suggested_filename == "twoje-pozycje.csv"
+    assert dl.value.suggested_filename == "pozycje.csv"
     text = open(dl.value.path(), encoding="utf-8-sig", newline="").read()
     lines = text.split("\r\n")
     assert lines[0].startswith("Pozycja;Cena;Dzień (%);Dzień (kwota);") and len(lines) == 14
@@ -299,7 +308,7 @@ def test_upload_of_real_file_from_phone(page, base_url, sample_path):
     page.reload()
     wait_ready(page)
     assert "dane przykładowe" not in page.inner_text("#bar-meta")
-    assert "Portfel jest wart" in page.inner_text(".statement") and "19 dni na 20" in page.inner_text(".statement")
+    assert_overview(page)
     assert not page.errors, page.errors
 
 
@@ -420,7 +429,7 @@ def test_bad_file_shows_readable_error_and_keeps_session(page, base_url, tmp_pat
     assert "Nie rozpoznano" in page.inner_text(".note.error")
     page.goto(base_url + "/#/overview")
     wait_ready(page)
-    assert "Portfel jest wart" in page.inner_text(".statement") and "19 dni na 20" in page.inner_text(".statement")
+    assert_overview(page)
 
 
 def test_custom_stress_scenario_form(page, base_url):
@@ -526,12 +535,16 @@ def test_app_shell_opens_offline_from_service_worker(browser, base_url):
     assert manifest.ok and "manifest+json" in manifest.headers["content-type"] and manifest.json()["display"] == "standalone"
     ctx.set_offline(True)
     pg.reload()
-    pg.wait_for_selector(".boot-line", timeout=15000)
-    assert pg.locator("#bar-title").inner_text() == "XTB Analytics"            # powłoka z pamięci telefonu
-    pg.wait_for_function("document.querySelector('.boot-line').textContent.includes('Budzę serwer')", timeout=20000)
+    pg.wait_for_selector(".live-value", timeout=15000)                          # ostatni portfel od razu, bez sieci
+    assert_overview(pg)
+    pg.wait_for_selector("#sync:not([hidden])")
+    assert "Brak sieci" in pg.inner_text("#sync") and "dane z" in pg.inner_text("#sync")
+    pg.evaluate("location.hash = '#/risk/risk-var'")                            # ekran nieoglądany wcześniej: uczciwy komunikat
+    pg.wait_for_selector(".waiting")
     ctx.set_offline(False)
-    wait_ready(pg)                                                              # po powrocie sieci aplikacja rusza sama
-    assert "19 dni na 20" in pg.inner_text(".statement")
+    pg.wait_for_selector("html:not([data-stale])", state="attached", timeout=30000)        # po powrocie sieci rusza samo
+    wait_ready(pg)
+    assert "VaR" in pg.inner_text("main") and not pg.locator("#sync").is_visible()
     ctx.close()
 
 
@@ -572,8 +585,8 @@ def test_desktop_layout_has_sidebar_and_tiles(desktop):
     page.locator("#tabs button", has_text="Pozycje").click()
     wait_ready(page)
     assert page.inner_text("#bar-title") == "Pozycje" and "rośnie" in page.inner_text(".statement").replace("rosną", "rośnie")
-    assert page.locator("table.data tbody tr").count() >= 10 and page.locator(".feed li").count() >= 5
-    assert page.locator("td.pos").count() >= 1 and page.locator("td.neg").count() >= 1      # zmiany na zielono i czerwono
+    assert page.locator(".holding").count() == 13
+    assert page.locator(".holding .pos").count() >= 1 and page.locator(".holding .neg").count() >= 1      # zmiany na zielono i czerwono
     shot(page, "d5-companies-list")
     page.locator("#subnav button", has_text="Wycena").click()
     wait_ready(page)
@@ -585,6 +598,8 @@ def test_desktop_layout_has_sidebar_and_tiles(desktop):
 
 def test_view_sheet_period_and_cfd_carve_out(desktop):
     page = desktop
+    page.locator("#tabs button", has_text="Wyniki").click()
+    wait_ready(page)
     twr_before = page.inner_text(".ledger")
     page.locator("#bar-meta .view-btn").click()
     page.wait_for_selector(".sheet")
@@ -616,18 +631,20 @@ def test_view_sheet_period_and_cfd_carve_out(desktop):
     assert not page.errors, page.errors
 
 
-def test_period_bar_is_always_visible_and_switches_period(page):
+def test_period_bar_is_always_visible_and_switches_period(page, base_url):
+    page.goto(base_url + "/#/perf/perf-summary")
+    wait_ready(page)
     """Okres analizy wybiera się jednym dotknięciem z paska nad treścią - na każdym ekranie."""
     chips = page.locator("#viewbar button")
     assert page.locator("#viewbar").is_visible() and chips.first.inner_text() == "Całość"
     assert chips.first.get_attribute("aria-pressed") == "true"
-    start_all = page.inner_text(".statement .sub")
+    start_all = page.inner_text(".statement")
     page.locator("#viewbar button", has_text="12M").tap()
     page.wait_for_function("document.querySelector('#viewbar button[aria-pressed=true]')?.textContent === '12M'", timeout=90000)
     wait_ready(page)
-    assert page.inner_text(".statement .sub") != start_all and "12 mies." in page.inner_text("#bar-meta .view-btn")
+    assert page.inner_text(".statement") != start_all and "12 mies." in page.inner_text("#bar-meta .view-btn")
     shot(page, "98-period-bar", full=False)
-    page.goto(page.url.split("#")[0] + "#/perf/perf-summary")
+    page.goto(page.url.split("#")[0] + "#/risk/risk-var")
     wait_ready(page)
     assert page.locator("#viewbar button[aria-pressed='true']").inner_text() == "12M"      # ten sam okres na innych ekranach
     page.locator("#viewbar button", has_text="Bez CFD").tap()
@@ -659,20 +676,22 @@ def test_companies_list_on_phone(page, base_url):
     assert page.inner_text("#bar-title") == "Pozycje"
     assert page.locator("#subnav button[aria-current='page']").inner_text() == "Lista"
     assert "Przed sesją w\u00a0USA" in page.inner_text(".statement")
-    assert page.locator("table.data").first.locator("tbody tr").count() == 13
-    plus = page.locator("td.pos").first.inner_text()
+    assert page.locator(".holding").count() == 13
+    plus = page.locator(".holding .pos").first.inner_text()
     assert plus.startswith("+")                                                  # znak, nie tylko kolor
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    shot(page, "94-companies-list")
+    page.locator(".segmented button", has_text="Zmiana dnia").tap()
+    page.wait_for_function("document.querySelector('.segmented button[aria-pressed=true]')?.textContent === 'Zmiana dnia'", timeout=30000)
+    wait_ready(page)
+    assert "Exxon" in page.locator(".holding").first.inner_text()
+    page.locator("#subnav button", has_text="Wydarzenia").tap()
+    wait_ready(page)
+    assert "Najbliższy raport" in page.inner_text(".statement")
     # nagłówki są tekstem; odnośnik (gdy jest) otwiera się w nowej karcie bez dostępu do aplikacji
     assert page.locator(".feed li").count() >= 5 and page.locator(".feed-tag").first.inner_text()
     bad = page.evaluate("[...document.querySelectorAll('.feed a')].filter(a => a.target !== '_blank' || !a.rel.includes('noopener')).length")
     assert bad == 0
-    page.locator(".segmented button", has_text="Termin raportu").tap()
-    page.wait_for_function("document.querySelector('.segmented button[aria-pressed=true]')?.textContent === 'Termin raportu'", timeout=30000)
-    wait_ready(page)
-    first = page.locator("table.data").first.locator("tbody tr").first.inner_text()
-    assert "za " in first or "dziś" in first or "jutro" in first
-    shot(page, "94-companies-list")
     assert not page.errors, page.errors
 
 
@@ -889,6 +908,8 @@ def test_invite_registration_and_password_change(browser, base_url, accounts):
     pw.nth(1).fill("bartek-ma-dobre-haslo")
     shot(pg2, "a2-register", full=False)
     pg2.locator(".login-form button[type=submit]").click()
+    pg2.wait_for_selector(".recovery-code", timeout=60000)                      # kod odzyskiwania od razu po założeniu konta
+    pg2.locator(".sheet .btn", has_text="Kod mam zapisany").click()
     wait_ready(pg2)
     bart = accounts.db.one("SELECT id, is_admin FROM users WHERE username = 'bartek'")
     assert bart and not bart["is_admin"]
@@ -902,6 +923,7 @@ def test_invite_registration_and_password_change(browser, base_url, accounts):
     sheet.nth(1).fill("nowe-haslo-bartka-1")
     sheet.nth(2).fill("nowe-haslo-bartka-1")
     pg2.locator(".sheet .btn").click()
+    pg2.locator(".sheet .btn", has_text="Kod mam zapisany").click(timeout=60000)       # stary kod unieważniony, jest nowy
     pg2.locator(".account .note", has_text="Hasło zmienione").wait_for(timeout=60000)
     after = accounts.db.one("SELECT data FROM vault_items WHERE user_id = ? AND item_key = 'prefs'", (bart["id"],))
     assert before is None or after["data"] != before["data"]
@@ -987,7 +1009,9 @@ def _range_text(fig):
     return fig.locator(".window-sum .window-dates").inner_text() if fig.locator(".window-sum .window-dates").count() else ""
 
 
-def test_line_chart_zoom_presets_navigator_and_linked_drawdown(page):
+def test_line_chart_zoom_presets_navigator_and_linked_drawdown(page, base_url):
+    page.goto(base_url + "/#/perf/perf-summary")
+    wait_ready(page)
     fig = _first_line(page)
     tools = fig.locator(".chart-tools")
     assert tools.locator("button", has_text="Całość").get_attribute("aria-pressed") == "true"
@@ -1025,8 +1049,9 @@ def test_line_chart_zoom_presets_navigator_and_linked_drawdown(page):
     assert not page.errors, page.errors
 
 
-def test_line_chart_pinch_and_mouse_brush_zoom(page):
-    page.wait_for_selector(".blk-live:not(.is-loading)")       # karta „Wartość teraz” przesuwa układ, gdy się dociągnie
+def test_line_chart_pinch_and_mouse_brush_zoom(page, base_url):
+    page.goto(base_url + "/#/perf/perf-summary")
+    wait_ready(page)
     fig = _first_line(page)
     body = fig.locator(".chart-body")
     body.evaluate("e => e.scrollIntoView({ block: 'center' })")   # mysz musi trafić w wykres, a nie w dolny pasek
@@ -1058,7 +1083,9 @@ def test_line_chart_pinch_and_mouse_brush_zoom(page):
     assert not page.errors, page.errors
 
 
-def test_zoomed_range_becomes_analysis_period(page):
+def test_zoomed_range_becomes_analysis_period(page, base_url):
+    page.goto(base_url + "/#/perf/perf-summary")
+    wait_ready(page)
     fig = _first_line(page)
     fig.locator(".chart-tools button", has_text="6M").click()
     page.wait_for_timeout(100)
@@ -1109,3 +1136,173 @@ def test_widget_section_copies_portfolio_text(browser, base_url, accounts, tmp_p
     assert text.startswith("XTBA1 ") and len(text) <= 500 and "*" in text
     assert not pg.errors, pg.errors
     ctx.close()
+
+
+# --------------------------------------------------------------------------- wersja 2.0
+
+def test_position_card_opens_from_list_and_back_restores_scroll(page, base_url):
+    page.goto(base_url + "/#/companies")
+    wait_ready(page)
+    row = page.locator(".holding", has_text="Johnson")
+    row.scroll_into_view_if_needed()
+    page.evaluate("window.scrollBy(0, 200)")
+    page.wait_for_timeout(100)
+    y = page.evaluate("window.scrollY")
+    assert y > 100
+    row.click()
+    page.wait_for_function("document.querySelector('#bar-title').textContent === 'Johnson & Johnson'", timeout=30000)
+    wait_ready(page)
+    text = page.inner_text("main")
+    assert "Skąd wziął się wynik" in text and "Transakcje, ceny w" in text.replace("\u00a0", " ") and page.locator(".deal").count() == 5
+    assert page.evaluate("window.scrollY") == 0
+    page.locator("#subnav .back").tap()
+    page.wait_for_function("document.querySelector('#bar-title').textContent === 'Pozycje'", timeout=30000)
+    wait_ready(page)
+    assert abs(page.evaluate("window.scrollY") - y) < 5
+    # wejście prosto z adresu (skrót, odświeżenie): powrót prowadzi na listę, a nie poza aplikację
+    page.goto("about:blank")
+    page.goto(base_url + "/#/companies/position/US500")
+    wait_ready(page)
+    page.locator("#subnav .back").tap()
+    page.wait_for_selector(".holding")
+    assert not page.errors, page.errors
+
+
+def test_start_shows_last_portfolio_while_server_is_asleep(page, base_url):
+    """Ostatni portfel jest na ekranie od razu; aplikacja podmienia go, gdy serwer odpowie."""
+    before = page.inner_text(".statement")
+    page.wait_for_timeout(600)                                                   # zapis kopii
+    gate = {"open": False}
+    page.route("**/api/**", lambda r: r.continue_() if gate["open"] else r.abort())
+    page.reload()
+    page.wait_for_selector(".live-value", timeout=5000)
+    assert page.inner_text(".statement") == before
+    assert "dane z" in page.inner_text("#sync") and page.locator("html[data-stale]").count() == 1
+    assert page.locator("#bar-meta .view-btn").is_disabled()                     # bez serwera nie da się przeliczyć widoku
+    gate["open"] = True
+    wait_ready(page)
+    assert not page.locator("#sync").is_visible() and page.locator("#bar-meta .view-btn").is_enabled()
+
+
+def test_snapshot_is_encrypted_and_removed_on_logout(page, base_url):
+    page.wait_for_timeout(600)
+    dump = """async () => { const d = await new Promise((r, x) => { const q = indexedDB.open('xtb-analytics-snapshot', 1);
+        q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onsuccess = () => r(q.result); q.onerror = x; });
+        const all = await new Promise((r) => { const q = d.transaction('s').objectStore('s').getAll(); q.onsuccess = () => r(q.result); });
+        d.close(); return JSON.stringify(all); }"""
+    raw = page.evaluate(dump)
+    assert len(raw) > 5000 and "Microsoft" not in raw and "blocks" not in raw and "equity" not in raw
+    page.goto(base_url + "/#/import/settings")
+    page.locator(".btn", has_text="Wyloguj").last.click()
+    page.wait_for_selector(".login-form")
+    assert page.evaluate(dump) == "[]"
+
+
+def test_forgotten_password_recovery_keeps_vault(browser, base_url, accounts, sample_path):
+    salt = "7b" * 16
+    out = accounts.register("ola", derive_auth_key("pierwsze-haslo-oli", salt, UI_ITERATIONS), salt,
+                            invite=accounts.create_invite(accounts.db.one("SELECT id FROM users WHERE username = ?", (UI_USER,))["id"])["code"])
+    uid = out["user"]["id"]
+    ctx, pg = new_page(browser, base_url)
+    ui_login(pg, "ola", "pierwsze-haslo-oli")
+    wait_ready(pg)
+    pg.goto(base_url + "/#/import/import")
+    pg.wait_for_selector(".drop input")
+    pg.set_input_files(".drop input", sample_path)
+    pg.wait_for_function("document.querySelector('.statement')?.textContent.includes('własny eksport')", timeout=90000)
+    pg.goto(base_url + "/#/overview")
+    wait_ready(pg)
+    assert "Konto bez kodu odzyskiwania" in pg.inner_text(".blk-attention")
+    pg.goto(base_url + "/#/import/settings")
+    pg.locator(".btn", has_text="Utwórz kod odzyskiwania").click()
+    pg.locator(".sheet input[type=password]").fill("pierwsze-haslo-oli")
+    pg.locator(".sheet .btn").click()
+    code = pg.locator(".recovery-code").inner_text(timeout=30000)
+    assert len(code) == 24
+    row = accounts.db.one("SELECT * FROM recovery WHERE user_id = ?", (uid,))
+    assert code not in str(dict(row)) and code.replace("-", "") not in str(dict(row))      # serwer kodu nie zna
+    ctx.close()
+
+    ctx2, pg2 = new_page(browser, base_url)
+    pg2.wait_for_selector(".login-form")
+    pg2.locator(".link-btn", has_text="Nie pamiętam").click()
+    pg2.wait_for_selector("text=Odzyskaj konto")
+    pg2.fill("input[autocomplete=username]", "ola")
+    pw = pg2.locator("input[type=password]")
+    pw.nth(0).fill("drugie-haslo-oli")
+    pw.nth(1).fill("drugie-haslo-oli")
+    field = pg2.locator("input[placeholder^=XXXX]")
+    field.fill("AAAA-BBBB-CCCC-DDDD-EEEE")
+    pg2.locator("button[type=submit]").click()
+    pg2.wait_for_selector(".login-msg .note")
+    assert "nie zgadza" in pg2.inner_text(".login-msg")
+    field.fill(code.lower().replace("-", " "))                                   # przepisany ręcznie, małymi literami
+    pg2.locator("button[type=submit]").click()
+    fresh = pg2.locator(".recovery-code").inner_text(timeout=60000)
+    assert fresh != code
+    pg2.locator(".sheet .btn", has_text="Kod mam zapisany").click()
+    wait_ready(pg2)
+    assert "dane przykładowe" not in pg2.inner_text("#bar-meta")                 # pliki z sejfu przetrwały
+    ctx2.close()
+    accounts.delete_user(uid)
+
+
+def test_light_theme_is_remembered_on_device(page, base_url):
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(12, 18, 23)"        # domyślnie ciemny
+    page.goto(base_url + "/#/import/settings")
+    page.locator(".segmented button", has_text="Jasny").tap()
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(243, 245, 247)"
+    page.reload()
+    wait_ready(page)
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    assert page.locator('meta[name="theme-color"]').get_attribute("content") == "#f3f5f7"
+    page.locator(".segmented button", has_text="Ciemny").tap()
+    assert not page.errors, page.errors
+
+
+def test_returning_to_app_refreshes_but_never_drops_typed_text(page, base_url):
+    back = "document.dispatchEvent(new Event('visibilitychange'))"
+    calls = []
+    page.on("request", lambda r: calls.append(r.url) if "/screen/overview" in r.url or r.url.endswith("/api/session") else None)
+    page.evaluate(back)
+    page.wait_for_timeout(500)
+    assert not calls                                                             # przed chwilą odświeżone
+    page.evaluate("import('/js/api.js').then((a) => { a.state.createdAt = Date.now() - 4 * 3600e3; })")
+    page.wait_for_timeout(100)
+    page.evaluate(back)
+    page.wait_for_timeout(3000)
+    assert any(u.endswith("/api/session") for u in calls) and any("/screen/overview" in u for u in calls)
+    # nowa wersja na serwerze w trakcie wpisywania: bez przeładowania, tylko informacja albo spokój
+    page.goto(base_url + "/#/sim/sim-stress")
+    wait_ready(page)
+    inp = page.locator("main input[type=text]").first
+    inp.evaluate("e => { for (let d = e.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; }")
+    inp.fill("-37")
+    page.evaluate("import('/js/api.js').then((a) => { a.state.health.build = 'stara'; })")
+    page.evaluate("window.__alive = 1")
+    page.evaluate(back)
+    page.wait_for_timeout(800)
+    assert page.evaluate("window.__alive") == 1 and inp.input_value() == "-37"
+
+
+def test_manual_account_leads_to_positions_and_removal_can_be_undone(page, base_url, sample_path):
+    page.goto(base_url + "/#/import/import")
+    page.wait_for_selector(".drop input")
+    page.set_input_files(".drop input", sample_path)
+    page.wait_for_function("document.querySelector('.statement')?.textContent.includes('własny eksport')", timeout=90000)
+    page.evaluate("import('/js/api.js').then((a) => a.saveManual([{ id: 'x1', exchange: 'US', ticker: 'MSFT', kind: 'STOCK', qty: '2', price: '400', date: '2026-03-02' }]))")
+    page.wait_for_timeout(1500)
+    page.goto(base_url + "/#/overview")
+    wait_ready(page)
+    page.goto(base_url + "/#/import/import")
+    row = page.locator(".ledger li", has_text="Ręczne USD")
+    row.wait_for()
+    assert row.locator("button").count() == 0                                    # dawniej martwy przycisk „Usuń”
+    row.locator("a").tap()
+    page.locator(".manual-list .map-row").tap()
+    page.locator(".sheet .btn.danger").click()
+    page.wait_for_selector(".note.undo", timeout=60000)
+    assert page.locator(".manual-list").count() == 0
+    page.locator(".note.undo button").tap()
+    page.wait_for_selector(".manual-list .map-row", timeout=60000)
+    assert not page.errors, page.errors

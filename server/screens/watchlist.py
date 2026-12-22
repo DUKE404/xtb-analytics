@@ -158,7 +158,7 @@ def companies_list(ctx, p) -> dict:
             B.table(t, [("name", "Pozycja", "text"), ("price", "Cena", "text"), ("chg", "Dzień", "pct", 2, True),
                         ("day", "Dzień (kwota)", "pln", 0, True), ("value", "Wartość", "pln", 0), ("weight", "Udział", "pct", 1),
                         ("since", "Od zakupu", "pct", 1, True), ("off_high", "Od szczytu 52 tyg.", "pct", 1),
-                        ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")], None,
+                        ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")], "Pozycje",
                     "Dzień (kwota) uwzględnia zmianę ceny i kursu waluty. Od zakupu = cena wobec średniej ceny otwarcia, bez walut, "
                     "dywidend i prowizji. Dla CFD wartość to nominał pozycji.", limit=25)], open_=False),
     ]

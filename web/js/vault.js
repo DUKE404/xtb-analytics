@@ -36,8 +36,9 @@ function fromB64(b64) {
   return out;
 }
 
-/** Klucz logowania (hex) i klucz szyfrowania (CryptoKey) z hasła. */
-export async function deriveKeys(password, saltHex, iterations) {
+/** Klucz logowania (hex) i klucz szyfrowania (CryptoKey) z hasła. `raw`: zwraca też bajty klucza szyfrowania -
+ *  tylko po to, żeby zaszyfrować je kodem odzyskiwania; nigdzie nie są zapisywane. */
+export async function deriveKeys(password, saltHex, iterations, { raw = false } = {}) {
   if (!crypto?.subtle) throw new Error("Ta przeglądarka nie obsługuje szyfrowania (wymagane HTTPS).");
   const salt = fromHex(saltHex);
   const base = await crypto.subtle.importKey("raw", te.encode(String(password).normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
@@ -46,7 +47,27 @@ export async function deriveKeys(password, saltHex, iterations) {
   const auth = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: te.encode("xtba-auth-v1") }, hk, 256);
   const encKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: te.encode("xtba-enc-v1") }, hk,
     { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  return { authKey: toHex(auth), encKey };
+  const rawKey = raw ? await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: te.encode("xtba-enc-v1") }, hk, 256) : null;
+  return { authKey: toHex(auth), encKey, rawKey };
+}
+
+export function importKey(raw) {
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+// --------------------------------------------------------------------------- kod odzyskiwania
+
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";      // bez I, L, O, U - trudniej o pomyłkę przy przepisywaniu
+
+/** Losowy kod: 20 znaków po 5 bitów = 100 bitów, w grupach po 4. */
+export function newRecoveryCode() {
+  const chars = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => ALPHABET[b & 31]).join("");
+  return chars.match(/.{4}/g).join("-");
+}
+
+/** Kod po przepisaniu: małe litery, spacje i mylone znaki nie mają znaczenia. */
+export function cleanRecoveryCode(text) {
+  return String(text || "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
 }
 
 /** Szyfruje {meta (JSON), dane binarne}. Identyfikator elementu jest dodatkowymi danymi uwierzytelnianymi:

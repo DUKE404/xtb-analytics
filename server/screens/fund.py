@@ -41,6 +41,9 @@ def tearsheet(ctx, p) -> dict:
     recovered = s.get("dd_recovery") is not None or s["max_drawdown"] == 0
     blocks = [
         B.statement(lead, sub),
+        B.chart(B.line(pd.DataFrame({"Portfel": pf.equity}), "pln", 0, delta="abs", group="equity"), "Wartość portfela"),
+        B.chart(B.line(perf.drawdown_series(r).to_frame("Obsunięcie"), "pct", 1, colors={"Obsunięcie": "neg"}, area=True, group="equity"),
+                "Obsunięcie od szczytu", "Mierzone stopą zwrotu, więc wpłaty i wypłaty nie mają na nie wpływu. Przybliża się razem z wykresem wartości."),
         B.metrics([
             B.metric("Stopa zwrotu (TWR)", s["total_return"], "pct", sign=True),
             B.metric("CAGR", s["cagr"], "pct", sign=True),

@@ -17,7 +17,7 @@ def _var95(ctx) -> float:
     return risk.var_historical(risk.pnl_series(r, exp), 0.95)
 
 
-WINDOWS = [("Tydzień", pd.DateOffset(days=7)), ("Miesiąc", pd.DateOffset(months=1)), ("Od początku roku", None),
+WINDOWS = [("Tydzień", pd.DateOffset(days=7)), ("Miesiąc", pd.DateOffset(months=1)), ("Ten rok", None),
            ("12 miesięcy", pd.DateOffset(years=1))]
 
 
@@ -105,8 +105,8 @@ def overview(ctx, p) -> dict:
     blocks += [
         B.chart(B.line(eq, "pln", 0, delta="abs"), "Wartość a wpłacony kapitał"),
         B.table(per, [("period", "Okres", "text"), ("pnl", "Wynik", "pln", 0, True), ("ret", "Portfel", "pct", 1, True),
-                      ("bench", bname.split(" (")[0], "pct", 1, True)], "Wynik w okresach",
-                f"Wynik bez wpłat i wypłat. Stopa zwrotu portfela (TWR) obok indeksu {bname}; indeks zmienisz w Ustawieniach. "
+                      ("bench", "Indeks", "pct", 1, True)], "Wynik w okresach",
+                f"Wynik bez wpłat i wypłat. Stopa zwrotu portfela (TWR) obok indeksu: {bname}. Indeks zmienisz w Ustawieniach. "
                 "Liczone z zamknięć sesji."),
     ]
     exp = pf.current_exposure()

@@ -140,7 +140,7 @@ def test_overview_has_live_card_and_list_marks_premarket(demo):
     assert any(b["kind"] == "live" and b["path"] == "live" for b in ov["blocks"])
     lst = c.get(f"/api/session/{sid}/screen/companies-list").get_json()
     assert lst["blocks"][0]["text"].replace("\u00a0", " ").startswith("Przed sesją w USA")
-    table = next(b for b in lst["blocks"] if b["kind"] == "table")
+    table = next(b for b in lst["blocks"] if b["kind"] == "section")["blocks"][0]
     assert "when" in [col["key"] for col in table["columns"]]
     assert any(str(r["when"]).startswith("przed sesją") for r in table["rows"])
 

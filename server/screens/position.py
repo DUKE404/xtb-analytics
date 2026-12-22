@@ -103,10 +103,10 @@ def position(ctx, p) -> dict:
     if len(tr):
         t = tr.iloc[::-1].assign(date=lambda d: d["time"].dt.strftime("%d.%m.%Y"), what=lambda d: d["side"].map(SIDE),
                                  q=lambda d: d["qty"].map(_qty), px=lambda d: d["price"].map(lambda x: B.f_num(x, 2)))
-        cols = [("date", "Data", "text"), ("what", "Transakcja", "text"), ("q", "Ile", "text"), ("px", f"Cena ({cur})", "text")]
+        cols = [("date", "Data", "text"), ("what", "Transakcja", "text"), ("q", "Ile", "text"), ("px", "Cena", "text")]
         if t["result"].notna().any():
             cols.append(("result", "Wynik", "pln", 0, True))
-        blocks.append(B.table(t, cols, "Transakcje", "Wynik zamknięcia pochodzi z raportu XTB." if len(cols) > 4 else None, limit=10))
+        blocks.append(B.table(t, cols, f"Transakcje, ceny w {cur}", "Wynik zamknięcia pochodzi z raportu XTB." if len(cols) > 4 else None, limit=10))
     if len(pay):
         d = pay.iloc[::-1].assign(date=lambda x: x["day"].dt.strftime("%d.%m.%Y"))
         blocks.append(B.table(d, [("date", "Data", "text"), ("net", "Netto", "pln", 2), ("gross", "Brutto", "pln", 2), ("tax", "Podatek", "pln", 2)],

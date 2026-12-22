@@ -135,6 +135,8 @@ function lineChart(spec) {
       const j = i === null ? lastIn(vals) : i;
       lg.values[k].textContent = j >= 0 ? fmt(vals[j], spec.fmt, spec.digits) : "–";
     });
+    const deals = i === null ? [] : (spec.marks || []).filter((m) => m.i === i);
+    if (deals.length) { readout.replaceChildren(date + "  ", el("b", {}, deals.map((m) => m.text).join(", "))); return; }
     readout.replaceChildren(...(many ? [date] : [date + "  ", el("b", {}, lg.values[0].textContent)]));
   };
 
@@ -274,6 +276,12 @@ function lineChart(spec) {
       }
       plot.append(svg("path", { d, fill: "none", stroke: color(s.color), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
     });
+    for (const m of spec.marks || []) {              // transakcje: trójkąt w górę = kupno, w dół = sprzedaż
+      const v = view[0][m.i];
+      if (m.i < lo || m.i > hi || !isNum(v)) continue;
+      const px = x(m.i), py = y(v), up = m.side === "buy", d = up ? 1 : -1, y0 = py + d * 5;
+      plot.append(svg("path", { class: "deal", d: `M${px},${y0}l5.5,${d * 9.5}h-11Z`, fill: up ? "var(--pos)" : "var(--neg)" }));
+    }
     root.append(plot);
 
     const cross = svg("line", { class: "cross", y1: top, y2: top + plotH, visibility: "hidden" });
@@ -547,10 +555,11 @@ function barsChart(spec) {
 
 // --------------------------------------------------------------------------- mapa ciepła
 
+/** Kolor pomiędzy dwoma tokenami motywu (t od 0 do 1) - miesza przeglądarka, więc zmiana motywu działa bez przerysowania. */
 function mix(a, b, t) {
-  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
+  return `color-mix(in srgb, var(${b}) ${(t * 100).toFixed(1)}%, var(${a}))`;
 }
-const C_NEG = [230, 103, 103], C_POS = [57, 135, 229], C_MID = [43, 55, 66], C_LOW = [16, 66, 129], C_HIGH = [205, 226, 251];
+const C_NEG = "--heat-neg", C_POS = "--heat-pos", C_MID = "--mid", C_LOW = "--heat-low", C_HIGH = "--heat-high";
 
 function heatmapChart(spec) {
   const wrap = el("div");

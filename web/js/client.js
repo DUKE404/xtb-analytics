@@ -51,6 +51,38 @@ function field(label, attrs) {
   return { input, row: el("label", { class: "login-field" }, el("span", {}, label), input) };
 }
 
+/** Pokazuje świeżo utworzony kod odzyskiwania. Arkusz zamyka się dopiero po potwierdzeniu - kodu nie da się wyświetlić drugi raz. */
+function showRecoveryCode(code) {
+  const id = `sheet-title-${++sheetSeq}`;
+  const dialog = el("dialog", { class: "sheet", "aria-labelledby": id });
+  dialog.addEventListener("cancel", (e) => e.preventDefault());
+  dialog.addEventListener("close", () => dialog.remove());
+  const copy = el("button", { class: "btn quiet", type: "button" }, "Kopiuj kod");
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(code); copy.textContent = "Skopiowano"; } catch { copy.textContent = "Zaznacz i skopiuj ręcznie"; }
+  });
+  const save = el("button", { class: "btn quiet", type: "button" }, "Zapisz jako plik");
+  save.addEventListener("click", () => {
+    const text = `XTB Analytics - kod odzyskiwania konta\nUżytkownik: ${api.state.user?.username || ""}\nKod: ${code}\n\n`
+      + "Kod razem z nazwą użytkownika pozwala ustawić nowe hasło. Trzymaj go poza telefonem i nikomu nie pokazuj.\n";
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = el("a", { href: url, download: "xtb-analytics-kod-odzyskiwania.txt" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  });
+  const ok = el("button", { class: "btn", type: "button" }, "Kod mam zapisany");
+  ok.addEventListener("click", () => dialog.close());
+  dialog.append(el("h2", { id }, "Zapisz kod odzyskiwania"),
+    el("p", { class: "caption" }, "Tylko ten kod pozwoli ustawić nowe hasło, gdy zapomnisz obecnego. Zobaczysz go teraz jedyny raz, serwer go nie zna. "
+      + "Najlepiej trzymaj go w menedżerze haseł albo na papierze."),
+    el("div", { class: "invite" }, el("code", { class: "invite-code recovery-code" }, code)),
+    el("div", { class: "btn-row" }, copy, save, ok));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 /** Logowanie i zakładanie konta. Hasło nie opuszcza telefonu - z niego powstają klucze (vault.js). */
 export function loginView(onDone) {
   const root = el("div", { class: "login" });
@@ -58,6 +90,7 @@ export function loginView(onDone) {
     let status;
     try { status = await api.authStatus(); } catch (err) { root.replaceChildren(errorNote(err)); return; }
     const first = !status.has_users;
+    if (mode === "recover" && !first) return root.replaceChildren(recoverForm(() => render("login"), onDone));
     mode = first ? "register" : mode;
     const user = field("Nazwa użytkownika", { type: "text", autocomplete: "username", autocapitalize: "none", spellcheck: "false",
       inputmode: "email", maxlength: "32", required: "" });
@@ -81,8 +114,8 @@ export function loginView(onDone) {
         : [el("h2", {}, "Nowe konto"), el("p", {}, "Kod zaproszenia dostaniesz od administratora tej instalacji. Jest jednorazowy i ważny 7 dni.")];
     const notes = [];
     if (mode === "register") {
-      notes.push(el("p", { class: "note warn" }, "Hasła nie da się odzyskać. Pliki z xStation są szyfrowane kluczem z Twojego hasła, "
-        + "więc nikt - także administrator - nie przywróci do nich dostępu. Po utracie hasła załóż konto od nowa i wgraj eksporty ponownie."));
+      notes.push(el("p", { class: "note warn" }, "Po założeniu konta dostaniesz kod odzyskiwania. Zapisz go: pliki są szyfrowane kluczem z Twojego hasła, "
+        + "więc bez hasła i bez kodu nikt - także administrator - nie przywróci do nich dostępu."));
     }
     if (!status.persistent) {
       notes.push(el("p", { class: "note warn" }, `Baza kont jest tymczasowa (${status.storage}): po restarcie serwera konta i zapisane portfele znikną. `
@@ -92,6 +125,11 @@ export function loginView(onDone) {
     if (!first) {
       const swap = el("button", { class: "link-btn", type: "button" }, mode === "login" ? "Mam kod zaproszenia - załóż konto" : "Mam już konto - zaloguj się");
       swap.addEventListener("click", () => render(mode === "login" ? "register" : "login"));
+      if (mode === "login") {
+        const forgot = el("button", { class: "link-btn", type: "button" }, "Nie pamiętam hasła albo loginu");
+        forgot.addEventListener("click", () => render("recover"));
+        form.append(forgot);
+      }
       form.append(swap);
     }
     form.addEventListener("submit", async (e) => {
@@ -110,6 +148,7 @@ export function loginView(onDone) {
       try {
         const moved = mode === "login" ? await api.login(name, pass.input.value)
           : await api.register(name, pass.input.value, code ? code.input.value : "");
+        if (mode === "register") await offerCode(pass.input.value);
         pass.input.value = "";
         if (repeat) repeat.input.value = "";
         onDone({ moved });
@@ -127,6 +166,52 @@ export function loginView(onDone) {
   };
   render("login");
   return root;
+}
+
+/** Nowy kod zaraz po ustawieniu hasła. Gdy się nie uda, konto działa dalej, a o kodzie przypomni Przegląd. */
+async function offerCode(password) {
+  try { showRecoveryCode(await api.createRecoveryCode(password)); } catch { /* do utworzenia w Ustawieniach */ }
+}
+
+/** Nowe hasło z kodu odzyskiwania. Kod nie jest wysyłany: telefon wyprowadza z niego klucze tak jak z hasła. */
+function recoverForm(back, onDone) {
+  const user = field("Nazwa użytkownika", { type: "text", autocomplete: "username", autocapitalize: "none", spellcheck: "false", maxlength: "32" });
+  const code = field("Kod odzyskiwania", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX" });
+  const pass = field("Nowe hasło", { type: "password", autocomplete: "new-password" });
+  const repeat = field("Powtórz nowe hasło", { type: "password", autocomplete: "new-password" });
+  const msg = el("div", { class: "login-msg", role: "alert" });
+  const btn = el("button", { class: "btn", type: "submit" }, "Ustaw nowe hasło");
+  const cancel = el("button", { class: "link-btn", type: "button" }, "Wróć do logowania");
+  cancel.addEventListener("click", back);
+  const form = el("form", { class: "login-form", novalidate: "" }, el("h2", {}, "Odzyskaj konto"),
+    el("p", {}, "Podaj kod odzyskiwania utworzony przy zakładaniu konta albo w Ustawieniach. Pliki i ustawienia zostaną."),
+    user.row, code.row, pass.row, repeat.row, btn, msg,
+    el("details", { class: "section" }, el("summary", {}, "Nie mam kodu albo nie pamiętam loginu"),
+      el("div", { class: "section-body" }, el("ul", { class: "bullets" },
+        el("li", {}, "Login widzi administrator tej instalacji: Dane i ustawienia → Ustawienia → Zaproszenia i konta."),
+        el("li", {}, "Bez hasła i bez kodu sejfu nie da się otworzyć. Administrator może usunąć konto i wysłać nowe zaproszenie, a pliki wyeksportujesz ponownie z xStation."),
+        el("li", {}, "Jeśli jesteś jedynym administratorem, opis postępowania znajdziesz w README, w części „Utracone hasło”.")))), cancel);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fail = (text) => msg.replaceChildren(el("p", { class: "note warn" }, text));
+    if (!user.input.value.trim() || !code.input.value.trim()) return fail("Podaj nazwę użytkownika i kod odzyskiwania.");
+    if (pass.input.value.length < MIN_PASSWORD) return fail(`Hasło musi mieć co najmniej ${MIN_PASSWORD} znaków. Najlepiej kilka słów.`);
+    if (pass.input.value !== repeat.input.value) return fail("Hasła się różnią.");
+    msg.replaceChildren();
+    btn.disabled = true;
+    btn.textContent = "Odszyfrowuję sejf…";
+    try {
+      const password = pass.input.value;
+      await api.recover(user.input.value, code.input.value, password);
+      await offerCode(password);                       // stary kod właśnie przestał działać
+      onDone({});
+    } catch (err) {
+      msg.replaceChildren(errorNote(err));
+      btn.disabled = false;
+      btn.textContent = "Ustaw nowe hasło";
+    }
+  });
+  return form;
 }
 
 // --------------------------------------------------------------------------- menu "Więcej"
@@ -286,6 +371,9 @@ export function importView(rerender, reloadAll) {
 
   if (!isDemo && s.accounts.length) {
     const list = el("ul", { class: "ledger" }, s.accounts.map((a) => {
+      const line = el("span", { class: "label stack" }, `${a.id} · ${a.currency}`, el("small", {}, `${a.selected ? "" : "odznaczony · "}${accountLine(a)}`));
+      // rachunek „Ręczne …” nie ma pliku do usunięcia: jego pozycje edytuje się na osobnym ekranie
+      if (!a.files.length) return el("li", {}, el("div", { class: "row" }, line, el("a", { class: "link-btn", href: "#/companies/manual" }, "Pozycje")));
       const rm = el("button", { class: "link-btn", type: "button", "aria-label": `Usuń rachunek ${a.id} z sejfu` }, "Usuń");
       let armed = false;
       rm.addEventListener("click", async () => {
@@ -294,7 +382,7 @@ export function importView(rerender, reloadAll) {
         try { await api.removeAccount(a.id); reloadAll(); } catch (err) { status.replaceChildren(errorNote(err)); rm.disabled = false; }
       });
       return el("li", {}, el("div", { class: "row" },
-        el("span", { class: "label stack" }, `${a.id} · ${a.currency}`, el("small", {}, `${a.selected ? "" : "odznaczony · "}${accountLine(a)}`)), rm));
+        line, rm));
     }));
     const pick = el("button", { class: "btn quiet", type: "button" }, s.accounts.length > 1 ? "Wybierz rachunki i walutę" : "Zmień walutę wyświetlania");
     pick.addEventListener("click", () => viewSheet(reloadAll));
@@ -412,6 +500,8 @@ function plDate(iso) {
   return iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : "";
 }
 
+let removed = null;      // lista sprzed ostatniego usunięcia - do cofnięcia, dopóki nie zmieni się nic innego
+
 /** Formularz pozycji w arkuszu (natywny <form>: etykiety, wymagane pola, klawiatura liczbowa). */
 function manualSheet(row, reloadAll) {
   const exchanges = api.state.health?.settings?.exchanges || [{ value: "US", label: "USA (NYSE, Nasdaq)", currency: "USD" }];
@@ -457,7 +547,10 @@ function manualSheet(row, reloadAll) {
     };
     if (editing) {
       const del = el("button", { class: "btn danger", type: "button" }, "Usuń pozycję");
-      del.addEventListener("click", () => store(all().filter((r) => r.id !== cur.id), del));
+      del.addEventListener("click", () => {
+        removed = { rows: all(), ticker: cur.ticker };
+        store(all().filter((r) => r.id !== cur.id), del);
+      });
       buttons.append(del);
     }
     const form = el("form", { class: "controls manual-form", novalidate: null },
@@ -469,6 +562,7 @@ function manualSheet(row, reloadAll) {
       const next = { id: cur.id || newId(), exchange: ex.value, ticker: tk.value.trim().toUpperCase(), name: nm.value.trim(),
         kind: kind.value, qty: qty.value.replace(",", "."), price: price.value.replace(",", "."), date: date.value };
       const rows = editing ? all().map((r) => (r.id === cur.id ? next : r)) : [...all(), next];
+      removed = null;
       store(rows, ok);
     });
     return form;
@@ -490,6 +584,15 @@ export function manualView(reloadAll, goImport) {
     return root;
   }
   const rows = s.manual || [];
+  if (removed && rows.length < removed.rows.length) {
+    const undo = el("button", { class: "link-btn", type: "button" }, "Cofnij");
+    const bar = el("p", { class: "note undo", role: "status" }, `Usunięto ${removed.ticker}.`, undo);
+    undo.addEventListener("click", async () => {
+      undo.disabled = true;
+      try { await api.saveManual(removed.rows); removed = null; reloadAll(); } catch (err) { bar.after(errorNote(err)); undo.disabled = false; }
+    });
+    root.append(bar);
+  }
   if (rows.length) {
     const list = el("ul", { class: "ledger manual-list" });
     for (const row of rows) {
@@ -545,6 +648,7 @@ function accountSection(reloadAll, showLogin) {
     const rows = [
       ["Użytkownik", u.username + (u.is_admin ? " (administrator)" : "")],
       ["Zalogowane urządzenia", String(u.devices)],
+      ["Kod odzyskiwania", u.recovery ? "utworzony" : "brak"],
       ["Sejf", `${u.vault_items} ${u.vault_items === 1 ? "plik" : [2, 3, 4].includes(u.vault_items % 10) && ![12, 13, 14].includes(u.vault_items % 100) ? "pliki" : "plików"} · ${bytes(u.vault_bytes)} z ${bytes(u.vault_limit)}`],
       ["Baza", `${u.storage}${u.persistent ? "" : " - tymczasowa!"}`],
       ["Konto od", when(u.created)],
@@ -560,10 +664,22 @@ function accountSection(reloadAll, showLogin) {
       ["Powtórz nowe hasło", "new-password"]], async ([oldP, newP, rep], close) => {
       if (newP.length < MIN_PASSWORD) throw new Error(`Nowe hasło musi mieć co najmniej ${MIN_PASSWORD} znaków.`);
       if (newP !== rep) throw new Error("Nowe hasła się różnią.");
+      const had = u.recovery;
       await api.changePassword(oldP, newP);
       close();
+      if (had) await offerCode(newP);                  // zmiana hasła unieważnia poprzedni kod
       status.replaceChildren(el("p", { class: "note" }, "Hasło zmienione. Sejf jest zaszyfrowany nowym kluczem, a inne urządzenia zostały wylogowane."));
     }, "Zmień hasło i zaszyfruj sejf od nowa"));
+    const rec = el("button", { class: u.recovery ? "btn quiet" : "btn", type: "button" }, u.recovery ? "Utwórz nowy kod odzyskiwania" : "Utwórz kod odzyskiwania");
+    rec.addEventListener("click", () => passwordSheet(u.recovery ? "Nowy kod odzyskiwania" : "Kod odzyskiwania", [["Hasło do konta", "current-password"]], async ([p], close) => {
+      const code = await api.createRecoveryCode(p);
+      close();
+      showRecoveryCode(code);
+      rec.className = "btn quiet";
+      rec.textContent = "Utwórz nowy kod odzyskiwania";
+      status.replaceChildren(el("p", { class: "note" }, "Kod utworzony. Poprzedni, jeśli był, już nie działa."));
+    }, "Pokaż kod"));
+    if (!u.recovery) box.append(el("p", { class: "note warn" }, "Nie masz kodu odzyskiwania. Jeśli zapomnisz hasła, stracisz dostęp do zapisanych plików i ustawień."));
     const others = el("button", { class: "btn quiet", type: "button" }, "Wyloguj inne urządzenia");
     others.addEventListener("click", async () => {
       try { const r = await api.logoutOthers(); status.replaceChildren(el("p", { class: "note" }, `Wylogowano urządzenia: ${r.ended}.`)); }
@@ -576,7 +692,7 @@ function accountSection(reloadAll, showLogin) {
       await api.deleteAccount(p);
       showLogin();
     }, "Usuń konto i cały sejf na zawsze"));
-    box.append(el("div", { class: "btn-row" }, pw, others, out), status, el("div", { class: "btn-row" }, del));
+    box.append(el("div", { class: "btn-row" }, rec, pw, others, out), status, el("div", { class: "btn-row" }, del));
     if (u.is_admin) box.after(adminSection());
   };
   fill();
@@ -680,13 +796,17 @@ export function settingsView(reloadAll, showLogin) {
   const health = api.state.health;
   const root = el("div", { class: "screen" });
   const status = el("div");
-  root.append(accountSection(reloadAll, showLogin));
-  root.append(el("div", { class: "controls", style: "margin-top:14px" },
-    controlInput({ name: "bench", type: "select", label: "Benchmark do bety i alfy", value: cur.bench, options: health.settings.bench_choices,
-      tip: "Indeks, do którego porównuję portfel przy liczeniu bety, alfy i tracking error." }, (v) => api.saveSettings({ bench: v })),
+  root.append(el("section", { class: "controls", "aria-label": "Wygląd i obliczenia" },
+    controlInput({ name: "theme", type: "segmented", label: "Motyw", value: window.appTheme.get(),
+      options: [{ value: "dark", label: "Ciemny" }, { value: "light", label: "Jasny" }, { value: "system", label: "Systemowy" }] },
+    (v) => window.appTheme.set(v)),
+    controlInput({ name: "bench", type: "select", label: "Benchmark", value: cur.bench, options: health.settings.bench_choices,
+      tip: "Indeks, z którym porównuję portfel na Przeglądzie, w Wynikach i w Ryzyku." }, (v) => api.saveSettings({ bench: v })),
     controlInput({ name: "rf", type: "number", label: "Stopa wolna od ryzyka", unit: "% rocznie", value: String(+(cur.rf * 100).toFixed(2)).replace(".", ","),
       tip: "Oprocentowanie bezpiecznej lokaty lub obligacji skarbowych. Używane w Sharpe, Sortino i alfie." },
     (v) => { const x = parseFloat(v); if (Number.isFinite(x) && x >= 0 && x <= 25) api.saveSettings({ rf: x / 100 }); })));
+
+  root.append(accountSection(reloadAll, showLogin));
 
   const install = el("details", { class: "section" }, el("summary", {}, "Dodaj aplikację do ekranu głównego"),
     el("div", { class: "section-body" }, el("ul", { class: "bullets" },

@@ -3,6 +3,7 @@ import io
 import json
 import math
 
+import pandas as pd
 import pytest
 
 from server.app import create_app
@@ -96,7 +97,11 @@ def check_blocks(blocks, counts):
             for it in b["items"]:
                 assert it["title"] and (it["url"] is None or it["url"].startswith(("https://", "http://")))
         elif kind == "live":
-            assert b["path"] and b["title"]
+            assert b["path"] and b["title"] and b["value"] > 0 and b["asof"]
+        elif kind in ("holdings", "attention", "links"):
+            assert b["items"] and all("/" in i["to"] for i in b["items"])
+            if kind == "holdings":
+                assert all(i["name"] and i["value"] is not None for i in b["items"])
         elif kind in ("note", "bullets", "download"):
             assert b.get("text") or b.get("items") or b.get("path")
         else:
@@ -158,11 +163,17 @@ def test_screen_params(client, sid, name, params):
 def test_overview_numbers_match_engine(client, sid, portfolio):
     out = strict_json(client.get(f"/api/session/{sid}/screen/overview"))
     items = {m["label"]: m["value"] for b in out["blocks"] if b["kind"] == "metrics" for m in b["items"]}
-    assert items["Wartość portfela"] == pytest.approx(float(portfolio.equity.iloc[-1]))
-    assert items["Wynik całkowity"] == pytest.approx(portfolio.total_pnl())
-    assert len(items) == 6
-    lead = out["blocks"][0]
-    assert lead["kind"] == "statement" and lead["text"].startswith("Portfel jest wart") and "19 dni na 20" in lead["sub"]
+    hero = out["blocks"][0]
+    assert hero["kind"] == "live" and hero["value"] == pytest.approx(float(portfolio.equity.iloc[-1])) and hero["asof"] == "2026-11-06"
+    assert len(items) == 6 and "Wartość portfela" not in items                 # wartość jest na ekranie raz
+    assert items["Gotówka"] == pytest.approx(float(portfolio.cash.iloc[-1]))
+    per = next(b for b in out["blocks"] if b["kind"] == "table")["rows"]
+    assert [r["period"] for r in per] == ["Tydzień", "Miesiąc", "Ten rok", "12 miesięcy", "Całość"]
+    assert per[-1]["pnl"] == pytest.approx(portfolio.total_pnl()) and per[-1]["ret"] == pytest.approx(items["Stopa zwrotu (TWR)"])
+    # wynik w oknie: zmiana kapitału bez wpłat w tym oknie
+    eq, start = portfolio.equity, portfolio.dates[-1] - pd.DateOffset(months=1)
+    before = float(eq[eq.index <= start].iloc[-1])
+    assert per[1]["pnl"] == pytest.approx(float(eq.iloc[-1]) - before - float(portfolio.flows[portfolio.flows.index > start].sum()))
     tips = [m["tip"] for b in out["blocks"] if b["kind"] == "metrics" for m in b["items"]]
     assert all(tips), "każda liczba na Przeglądzie musi mieć objaśnienie"
 

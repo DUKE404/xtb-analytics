@@ -107,13 +107,16 @@ def api():
 
 
 def _table(out, title):
+    if title == "Twoje pozycje":                                             # pełna tabela jest w zwijanej sekcji pod listą
+        return next(b for b in out["blocks"] if b["kind"] == "section" and b["title"] == "Pełna tabela")["blocks"][0]
     return next(b for b in out["blocks"] if b["kind"] == "table" and b["title"] == title)
 
 
 def test_list_screen_is_first_in_companies_section(api):
     c, sid = api
     comp = c.get("/api/health").get_json()["nav"]["tabs"][1]                 # druga zakładka na dolnym pasku
-    assert comp["id"] == "companies" and [s["id"] for s in comp["screens"]] == ["companies-list", "companies", "manual"]
+    assert comp["id"] == "companies" and [s["id"] for s in comp["screens"]] == ["companies-list", "companies-events", "companies", "manual", "position"]
+    assert [s["id"] for s in comp["screens"] if s.get("hidden")] == ["position"]
     out = strict_json(c.get(f"/api/session/{sid}/screen/companies-list"))
     check_blocks(out["blocks"], {})
     assert out["blocks"][0]["text"].replace("\u00a0", " ").startswith("Przed sesją w USA")   # demo: premarket w USA
@@ -123,10 +126,11 @@ def test_list_screen_is_first_in_companies_section(api):
     assert weights == sorted(weights, reverse=True)                                    # domyślnie od największej pozycji
     signed = {col["key"] for col in _table(out, "Twoje pozycje")["columns"] if col["signed"]}
     assert signed == {"chg", "day", "since"}
-    # suma kwot dziennych = wkład x kapitał (ta sama liczba w zdaniu i w tabeli)
-    contrib = next(m for b in out["blocks"] if b["kind"] == "metrics" for m in b["items"] if m["label"] == "Zmiana wartości pozycji")
-    equity = strict_json(c.get(f"/api/session/{sid}"))["equity"]
-    assert sum(r["day"] for r in rows) == pytest.approx(contrib["value"] * equity, rel=1e-6)
+    # te same liczby na liście i w głównej karcie Przeglądu
+    live = strict_json(c.get(f"/api/session/{sid}/live"))
+    assert sum(r["day"] for r in rows) == pytest.approx(live["change"], abs=1) and B.f_pln_signed(live["change"]) in out["blocks"][0]["text"]
+    cards = next(b for b in out["blocks"] if b["kind"] == "holdings")["items"]
+    assert [i["name"] for i in cards] == [r["name"] for r in rows] and cards[0]["to"] == "companies/position/EUNL.DE"
 
 
 def test_list_sorting_reports_and_news(api):
@@ -134,14 +138,16 @@ def test_list_sorting_reports_and_news(api):
     by_chg = _table(strict_json(c.get(f"/api/session/{sid}/screen/companies-list?sort=change")), "Twoje pozycje")["rows"]
     ch = [r["chg"] for r in by_chg]
     assert ch == sorted(ch, reverse=True)
-    out = strict_json(c.get(f"/api/session/{sid}/screen/companies-list?sort=report"))
+    since = _table(strict_json(c.get(f"/api/session/{sid}/screen/companies-list?sort=since")), "Twoje pozycje")["rows"]
+    assert [r["since"] for r in since] == sorted((r["since"] for r in since), reverse=True)
+    listed = {r["name"]: r for r in since}
+    out = strict_json(c.get(f"/api/session/{sid}/screen/companies-events"))
+    check_blocks(out["blocks"], {})
     rep = _table(out, "Najbliższe raporty kwartalne i roczne")["rows"]
     assert [r["days"] for r in rep] == sorted(r["days"] for r in rep) and all(r["days"] >= 0 for r in rep)
     assert all(r["what"].startswith(("Q", "roczny")) for r in rep)
     names_with_report = {r["name"] for r in rep}
-    listed = {r["name"]: r for r in _table(out, "Twoje pozycje")["rows"]}
-    assert all(listed[n]["report"] != "–" for n in names_with_report)
-    assert all(r["report"] == "–" for r in listed.values() if r["cls"] == "ETF")       # ETF-y nie mają raportów
+    assert names_with_report and all(listed[n]["cls"] == "akcja" for n in names_with_report)       # ETF-y nie mają raportów
     feed = next(b for b in out["blocks"] if b["kind"] == "feed")
     tags = [i["tag"] for i in feed["items"]]
     assert len(feed["items"]) <= 15 and max(tags.count(t) for t in set(tags)) <= 3
@@ -149,7 +155,7 @@ def test_list_sorting_reports_and_news(api):
     assert times == sorted(times, reverse=True)
     pick = next(o["value"] for b in out["blocks"] if b["kind"] == "controls" for it in b["items"] if it["name"] == "news"
                 for o in it["options"] if o["value"])
-    one = next(b for b in strict_json(c.get(f"/api/session/{sid}/screen/companies-list?news={pick}"))["blocks"] if b["kind"] == "feed")
+    one = next(b for b in strict_json(c.get(f"/api/session/{sid}/screen/companies-events?news={pick}"))["blocks"] if b["kind"] == "feed")
     assert len({i["tag"] for i in one["items"]}) == 1
 
 
@@ -164,8 +170,11 @@ def test_list_falls_back_to_last_close_when_quotes_fail(monkeypatch):
     check_blocks(out["blocks"], {})
     assert len(_table(out, "Twoje pozycje")["rows"]) == 13                               # lista działa bez bieżących notowań
     notes = " ".join(b["text"] for b in out["blocks"] if b["kind"] == "note")
-    assert "ostatnie zamknięcie" in notes and "Nie znalazłem zapowiedzianych terminów" in notes
-    assert not any(b["kind"] == "feed" for b in out["blocks"])
+    assert "ostatnie zamknięcie" in notes
+    # awaria źródła nie może wyglądać jak brak zapowiedzianych raportów
+    ev = strict_json(c.get(f"/api/session/{sid}/screen/companies-events"))
+    assert ev["blocks"][0]["text"].startswith("Źródło nie podało teraz") and "nie brak wydarzeń" in ev["blocks"][0]["sub"].replace("a\u00a0nie", "nie").replace("\u00a0", " ")
+    assert not any(b["kind"] == "feed" for b in ev["blocks"])
 
 
 def test_list_ignores_analysis_period_and_respects_cfd_switch(api):

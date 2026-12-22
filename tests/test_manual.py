@@ -78,7 +78,7 @@ def test_manual_position_adds_value_and_deposit(client, sample_path):
     assert b.qty["CDR.PL"].iloc[-1] - a.qty["CDR.PL"].iloc[-1] == pytest.approx(10)   # dokłada się do pozycji z XTB
     assert out["manual"][0]["symbol"] == "CDR.PL"
     lst = strict_json(client.get(f"/api/session/{out['sid']}/screen/companies-list"))
-    rows = next(blk for blk in lst["blocks"] if blk["kind"] == "table" and blk["title"] == "Twoje pozycje")["rows"]
+    rows = next(blk for blk in lst["blocks"] if blk["kind"] == "holdings")["items"]
     assert sum(r["name"] == "CD Projekt" for r in rows) == 1                # sztuki z XTB i ręczne w jednym wierszu
     warn = " ".join(_ctx(client, out["sid"]).pf_full.warnings)
     assert "odbiega od notowań z dnia zakupu" in warn and "CDR" in warn         # 250,50 zł przy notowaniach demo ~50 zł

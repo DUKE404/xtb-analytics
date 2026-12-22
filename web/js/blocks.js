@@ -2,7 +2,7 @@
 // Wszystkie teksty wstawiane przez textContent - dane z pliku użytkownika nigdy nie trafiają do innerHTML.
 
 import { renderChart } from "./charts.js";
-import { el, fmt, richText } from "./format.js";
+import { el, fmt, fmtDate, isNum, richText } from "./format.js";
 
 let uid = 0;
 
@@ -275,21 +275,23 @@ function clock(iso) {
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}, ${time}`;
 }
 
-/** Karta dociągana po narysowaniu ekranu (np. wartość portfela teraz, z handlem przed sesją w USA).
- *  Ekran nie czeka na sieć; gdy zapytanie się nie uda, karta znika. */
+/** Główna liczba ekranu. Najpierw wycena przysłana z ekranem, po chwili bieżące notowania (także z handlu przed sesją
+ *  w USA). Ekran nie czeka na sieć; gdy notowań nie ma, zostaje wycena z podaną datą. */
 function live(b, ctx) {
-  const value = el("p", { class: "live-value", "aria-live": "polite" }, "…");
-  const line = el("p", { class: "live-change" });
+  const value = el("p", { class: "live-value", "aria-live": "polite" }, isNum(b.value) ? fmt(b.value, "pln", 0) : "…");
+  const base = b.asof ? `Wycena z zamknięcia ${fmtDate(b.asof)}` : "";
+  const line = el("p", { class: "live-change" }, base);
   const extra = el("p", { class: "live-extra" });
   const out = el("section", { class: "is-loading" }, title(b.title), value, line, extra,
     b.caption ? el("p", { class: "caption" }, b.caption) : null);
-  if (!ctx || !ctx.onFetch) { out.hidden = true; return out; }
-  ctx.onFetch(b.path).then((d) => {
-    out.classList.remove("is-loading");
+  const settle = () => out.classList.remove("is-loading");
+  if (!ctx?.onLive) { settle(); return out; }
+  ctx.onLive(b.path).then((d) => {
+    settle();
     value.textContent = fmt(d.value, "pln", 0);
     const pct = typeof d.change_pct === "number" ? ` (${fmt(d.change_pct, "pct", 2, true)})` : "";
     line.className = "live-change" + (d.change > 0 ? " pos" : d.change < 0 ? " neg" : "");
-    line.replaceChildren(el("b", {}, fmt(d.change, "pln", 0, true) + pct), " " + (SINCE_PL[d.session] || "od ostatniego zamknięcia"));
+    line.replaceChildren(el("b", {}, fmt(d.change, "pln", 0, true) + pct), " " + (SINCE_PL[d.session] || "na ostatniej sesji"));
     const bits = [];
     if (d.session) bits.push(el("span", { class: "session-pill " + d.session }, `${SESSION_PL[d.session]}${clock(d.time) ? " · " + clock(d.time) : ""}`));
     if (d.session === "pre" || d.session === "post") {
@@ -297,13 +299,48 @@ function live(b, ctx) {
         el("b", { class: d.ext > 0 ? "pos" : d.ext < 0 ? "neg" : null }, fmt(d.ext, "pln", 0, true) +
           (typeof d.ext_pct === "number" ? ` (${fmt(d.ext_pct, "pct", 2, true)})` : ""))));
     }
-    if (d.missing && d.missing.length) bits.push(el("span", { class: "muted" }, `Bez bieżących notowań (wycena z raportu): ${d.missing.slice(0, 4).join(", ")}${d.missing.length > 4 ? " i inne" : ""}.`));
+    if (d.missing && d.missing.length) bits.push(el("span", { class: "muted" }, `Po ostatnim zamknięciu: ${d.missing.slice(0, 4).join(", ")}${d.missing.length > 4 ? " i inne" : ""}.`));
     extra.replaceChildren(...bits);
-  }).catch(() => out.remove());
+  }).catch(() => {
+    settle();
+    extra.replaceChildren(el("span", { class: "muted" }, "Bieżące notowania są chwilowo niedostępne."));
+  });
   return out;
 }
 
-const KINDS = { statement, metrics, chart, table, note, bullets, feed, section, download, controls, live };
+const chevron = () => el("i", { class: "chev", "aria-hidden": "true" });
+
+/** Pozycje jako wiersze-odnośniki: nazwa i cena po lewej, wartość i zmiana po prawej; pasek pod wierszem to udział w portfelu. */
+function holdings(b) {
+  const top = Math.max(...b.items.map((i) => Math.abs(i.share || 0)), 1e-9);
+  const rows = b.items.map((i) => {
+    const second = isNum(i.change) ? el("small", { class: i.change > 0 ? "pos" : i.change < 0 ? "neg" : null }, fmt(i.change, "pct", 1, true))
+      : isNum(i.share) ? el("small", {}, `${fmt(i.share, "pct", 1)} portfela`) : null;
+    return el("li", {}, el("a", { class: "holding", href: `#/${i.to}` },
+      el("span", { class: "h-name" }, i.name), el("span", { class: "h-value" }, fmt(i.value, "pln", 0)),
+      el("small", { class: "h-sub" }, i.sub || ""), second ? el("span", { class: "h-change" }, second) : null,
+      isNum(i.share) ? el("i", { class: "h-share", "aria-hidden": "true", style: `width:${(Math.abs(i.share) / top * 100).toFixed(1)}%` }) : null));
+  });
+  return el("section", {}, title(b.title), el("ul", { class: "holdings" }, rows),
+    b.more ? el("a", { class: "more-link", href: `#/${b.more.to}` }, b.more.label, chevron()) : null);
+}
+
+/** Rzeczy do sprawdzenia: każda prowadzi do ekranu, na którym można coś z nią zrobić. */
+function attention(b) {
+  return el("section", {}, title(b.title), el("ul", { class: "attention" }, b.items.map((i) => el("li", {},
+    el("a", { class: `todo ${i.tone || "info"}`, href: `#/${i.to}` }, el("i", { class: "dot", "aria-hidden": "true" }),
+      el("span", {}, el("b", {}, i.title), i.text ? el("small", {}, i.text) : null), chevron())))));
+}
+
+function links(b, ctx) {
+  return el("nav", { "aria-label": "Zobacz też" }, b.items.map((i) => {
+    const a = el("a", { class: "btn quiet", href: `#/${i.to}` }, i.label);
+    if (i.params && ctx?.onGo) a.addEventListener("click", (e) => { e.preventDefault(); ctx.onGo(i.to, i.params); });
+    return a;
+  }));
+}
+
+const KINDS = { statement, metrics, chart, table, note, bullets, feed, section, download, controls, live, holdings, attention, links };
 
 export function renderBlock(b, ctx) {
   const fn = KINDS[b.kind];
