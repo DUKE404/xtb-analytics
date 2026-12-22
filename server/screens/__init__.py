@@ -45,10 +45,12 @@ class Params:
         return str(v).lower() in ("1", "true", "tak", "on", "yes")
 
 
-from server.screens import companies, fund, markets, overview, watchlist, performance, risk, sim, tax, trader  # noqa: E402
+from server.screens import companies, fund, income, markets, overview, position, watchlist, performance, risk, sim, tax, trader  # noqa: E402
 
 SCREENS = {
     "companies-list": watchlist.companies_list,
+    "companies-events": watchlist.events,
+    "position": position.position,
     "companies": companies.companies,
     "fund-longshort": fund.longshort,
     "fund-limits": fund.limits,
@@ -57,6 +59,7 @@ SCREENS = {
     "perf-summary": fund.tearsheet,
     "perf-benchmarks": performance.benchmarks,
     "perf-periods": performance.periods,
+    "perf-dividends": income.screen,
     "perf-attribution": performance.attribution,
     "risk-var": risk.var,
     "risk-correlation": risk.correlation,
@@ -82,14 +85,19 @@ SCREENS = {
 # "noperiod": ekran (albo cały dział) nie zależy od okresu analizy - bez paska „Okres”.
 # Kolejność pod-zakładek: od najczęściej oglądanych do narzędzi.
 NAV = [
-    {"id": "overview", "label": "Przegląd", "icon": "home", "screens": [{"id": "overview", "label": "Przegląd"}]},
+    {"id": "overview", "label": "Przegląd", "icon": "home", "screens": [
+        {"id": "overview", "label": "Przegląd", "noperiod": True}]},
     {"id": "companies", "label": "Pozycje", "icon": "companies", "screens": [
         {"id": "companies-list", "label": "Lista", "noperiod": True},
+        {"id": "companies-events", "label": "Wydarzenia", "noperiod": True},
         {"id": "companies", "label": "Wycena spółek", "noperiod": True},
-        {"id": "manual", "label": "Dodane ręcznie", "noperiod": True}]},
+        {"id": "manual", "label": "Dodane ręcznie", "noperiod": True},
+        # "hidden": karta otwierana z listy (#/companies/position/<symbol>), bez własnej pod-zakładki
+        {"id": "position", "label": "Pozycja", "noperiod": True, "hidden": True}]},
     {"id": "perf", "label": "Wyniki", "icon": "chart", "screens": [
         {"id": "perf-summary", "label": "Statystyki"}, {"id": "perf-benchmarks", "label": "Benchmarki"},
-        {"id": "perf-periods", "label": "Miesiące"}, {"id": "perf-attribution", "label": "Atrybucja"}]},
+        {"id": "perf-periods", "label": "Miesiące"},
+        {"id": "perf-dividends", "label": "Dywidendy", "noperiod": True}, {"id": "perf-attribution", "label": "Atrybucja"}]},
     {"id": "risk", "label": "Ryzyko", "icon": "shield", "screens": [
         {"id": "risk-var", "label": "VaR"}, {"id": "risk-exposure", "label": "Ekspozycje"},
         {"id": "fund-longshort", "label": "Long / short"}, {"id": "risk-correlation", "label": "Korelacje"},

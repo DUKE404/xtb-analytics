@@ -42,7 +42,7 @@ from server.widget import widget_text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(ROOT, "web")
-VERSION = "1.1.0"
+VERSION = "2.0.0"
 
 
 def build_id(root: str) -> str:
@@ -64,7 +64,8 @@ class ApiError(Exception):
         self.message, self.status, self.code = message, status, code
 
 
-PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/params", "/api/auth/login", "/api/auth/register", "/api/quotes"}
+PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/params", "/api/auth/login", "/api/auth/register", "/api/quotes",
+              "/api/auth/recovery/params", "/api/auth/recovery/open", "/api/auth/recovery/reset"}
 NO_DB_API = {"/api/health", "/api/quotes"}              # działają także bez bazy kont
 TICKER = re.compile(r"^[A-Za-z0-9.^=-]{1,24}$")
 QUOTES_MAX, QUOTES_PER_IP, QUOTES_WINDOW = 60, 120, 600   # tickerów w zapytaniu; zapytań z adresu IP w 10 min
@@ -178,7 +179,8 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
         if isinstance(exc, HTTPException):
             return ok({"error": exc.description or exc.name, "code": f"http_{exc.code}"}, exc.code or 500)
         app.logger.error("Błąd: %s\n%s", exc, traceback.format_exc())
-        return ok({"error": f"Błąd serwera: {exc}", "code": "server_error"}, 500)
+        # treść wyjątku zostaje w logach: bywa niezrozumiała, a czasem zdradza szczegóły serwera
+        return ok({"error": "Coś poszło nie tak po stronie serwera. Spróbuj ponownie za chwilę.", "code": "server_error"}, 500)
 
     @app.before_request
     def _auth():
@@ -272,6 +274,28 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
         d = body()
         out = users.change_password(g.user["id"], d.get("auth_key"), d.get("new_auth_key"), d.get("new_salt"),
                                     d.get("items") or [], keep_token=g.user["token_hash"])
+        return ok(out)
+
+    @app.post("/api/auth/recovery")
+    def recovery_set():
+        d = body()
+        return ok(users.set_recovery(g.user["id"], d.get("auth_key"), d.get("salt"), d.get("recovery_key"), d.get("iv"), d.get("data")))
+
+    @app.get("/api/auth/recovery/params")
+    def recovery_params():
+        return ok(users.recovery_params(request.args.get("u", "")))
+
+    @app.post("/api/auth/recovery/open")
+    def recovery_open():
+        d = body()
+        return ok(users.recovery_open(d.get("username"), d.get("recovery_key"), client_ip()))
+
+    @app.post("/api/auth/recovery/reset")
+    def recovery_reset():
+        d = body()
+        out = users.recovery_reset(d.get("username"), d.get("recovery_key"), d.get("new_auth_key"), d.get("new_salt"),
+                                   d.get("items") or [], client_ip(), agent())
+        drop_sessions_of(out["user"]["id"])
         return ok(out)
 
     @app.delete("/api/auth/account")
@@ -414,7 +438,10 @@ def create_app(store: SessionStore | None = None, provider_factory=None, account
             raw.update(request.get_json(silent=True) or {})
         t0 = time.time()
         B.set_currency(ctx.base)
-        out = fn(ctx, Params(raw))
+        params = Params(raw)
+        if name == "overview" and not ctx.is_demo:
+            params.recovery = users.has_recovery(g.user["id"])      # Przegląd przypomina o kodzie odzyskiwania
+        out = fn(ctx, params)
         out["currency"] = ctx.base
         out["ms"] = int((time.time() - t0) * 1000)
         return ok(out)

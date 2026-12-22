@@ -9,7 +9,10 @@ Model bezpieczeństwa
   ani ktoś, kto wykradnie bazę, nie odczyta plików z xStation ani ustawień. Nazwy plików też są zaszyfrowane.
 * Do obliczeń telefon odszyfrowuje pliki i wysyła je na czas sesji analizy - tak jak wcześniej. Serwer trzyma
   je wtedy wyłącznie w pamięci i nie zapisuje na dysk.
-* Zapomniane hasło = utracony sejf (eksport z xStation można zrobić ponownie). Nie ma "resetu hasła".
+* Zapomniane hasło: serwer go nie odtworzy. Jedyna droga to kod odzyskiwania, który użytkownik sam zapisał wcześniej.
+  Telefon szyfruje kluczem z kodu (te same PBKDF2 + HKDF) klucz szyfrowania sejfu; serwer trzyma ten szyfrogram
+  i scrypt z klucza dowodowego, więc bez kodu nie otworzy sejfu. Kod działa raz: ustawienie nowego hasła zmienia
+  klucze sejfu i unieważnia kod. Próby są liczone razem z próbami logowania (blokada konta i limit IP).
 * Tokeny logowania są losowe (256 bitów), w bazie leży tylko ich skrót; wygasają po 30 dniach bez użycia.
 * Limity: blokada konta po 5 nieudanych próbach (rosnąca do 1 h) i limit prób z jednego adresu IP.
 * Nowe konta tylko z jednorazowym kodem zaproszenia; pierwsze konto (administrator) - z kodem
@@ -175,15 +178,18 @@ class Accounts:
         if not row or not hmac.compare_digest(got, expected):
             self._ip_fail_add(ip)
             if row:
-                failed = row["failed"] + 1
-                lock = now + min(LOCK_MAX, LOCK_BASE * 2 ** (failed - LOCK_AFTER)) if failed >= LOCK_AFTER else 0
-                self.db.execute("UPDATE users SET failed = ?, locked_until = ? WHERE id = ?", (failed, lock, row["id"]))
+                self._count_failure(row)
             raise AuthError("Nieprawidłowa nazwa użytkownika lub hasło.", 401, "bad_credentials")
         with self.db.transaction() as tx:
             tx.execute("UPDATE users SET failed = 0, locked_until = 0, last_login = ? WHERE id = ?", (now, row["id"]))
             tx.execute("DELETE FROM auth_sessions WHERE expires < ?", (now,))
             token = self._new_token(row["id"], agent)
         return {"token": token, "user": self.user(row["id"])}
+
+    def _count_failure(self, row: dict) -> None:
+        failed = row["failed"] + 1
+        lock = _now() + min(LOCK_MAX, LOCK_BASE * 2 ** (failed - LOCK_AFTER)) if failed >= LOCK_AFTER else 0
+        self.db.execute("UPDATE users SET failed = ?, locked_until = ? WHERE id = ?", (failed, lock, row["id"]))
 
     def _new_token(self, uid: str, agent: str) -> str:
         token = secrets.token_urlsafe(32)
@@ -230,13 +236,18 @@ class Accounts:
                            "COALESCE(SUM(CASE WHEN substr(item_key, 1, 2) = 'f_' THEN 1 ELSE 0 END), 0) AS n "      # bez % (psycopg)
                            "FROM vault_items WHERE user_id = ?", (uid,))
         return {"id": row["id"], "username": row["username"], "is_admin": bool(row["is_admin"]), "created": row["created"],
-                "last_login": row["last_login"], "devices": int(n), "vault_bytes": int(used["b"]), "vault_items": int(used["n"]),
+                "last_login": row["last_login"], "recovery": self.has_recovery(uid), "devices": int(n), "vault_bytes": int(used["b"]), "vault_items": int(used["n"]),
                 "vault_limit": MAX_USER_BYTES}
 
     # ------------------------------------------------------------------ zmiana hasła i usuwanie konta
     def change_password(self, uid: str, old_key, new_key, new_salt, items: list[dict], keep_token: str) -> dict:
         """Nowe hasło = nowe klucze, więc telefon przesyła cały sejf zaszyfrowany od nowa. Wszystko albo nic."""
         self._verify(uid, old_key)
+        self._replace_vault(uid, new_key, new_salt, items, keep_token)
+        return self.user(uid)
+
+    def _replace_vault(self, uid: str, new_key, new_salt, items: list[dict], keep_token: str | None) -> None:
+        """Nowe hasło, cały sejf pod nowym kluczem, wylogowanie innych urządzeń, unieważniony kod odzyskiwania."""
         key = _auth_key(new_key)
         salt = str(new_salt or "").lower()
         if not SALT_RE.match(salt):
@@ -253,12 +264,65 @@ class Accounts:
             for k, iv, data in clean:
                 tx.execute("UPDATE vault_items SET iv = ?, data = ?, size = ?, updated = ? WHERE user_id = ? AND item_key = ?",
                            (iv, data, len(data), _now(), uid, k))
-            tx.execute("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash <> ?", (uid, keep_token))
+            tx.execute("DELETE FROM recovery WHERE user_id = ?", (uid,))       # szyfruje stary klucz - nie otworzy nowego sejfu
+            tx.execute("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash <> ?", (uid, keep_token or ""))
+
+    # ------------------------------------------------------------------ kod odzyskiwania
+    def has_recovery(self, uid: str) -> bool:
+        return self.db.one("SELECT 1 AS x FROM recovery WHERE user_id = ?", (uid,)) is not None
+
+    def set_recovery(self, uid: str, auth_key, salt, recovery_key, iv, data) -> dict:
+        """Zapisuje (albo zastępuje) kod odzyskiwania. Wymaga bieżącego hasła."""
+        self._verify(uid, auth_key)
+        key, salt = _auth_key(recovery_key), str(salt or "").lower()
+        _, iv, data = self._check_item("recovery", iv, data)
+        if not SALT_RE.match(salt) or len(data) > 1024:
+            raise AuthError("Nieprawidłowe dane.", 400, "bad_request")
+        vsalt = secrets.token_hex(16)
+        with self.db.transaction() as tx:
+            tx.execute("DELETE FROM recovery WHERE user_id = ?", (uid,))
+            tx.execute("INSERT INTO recovery (user_id, salt, verifier, verifier_salt, iv, data, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (uid, salt, _scrypt(key, vsalt), vsalt, iv, data, _now()))
         return self.user(uid)
+
+    def recovery_params(self, username) -> dict:
+        """Sól kodu odzyskiwania; dla konta bez kodu albo nieistniejącego - stała, udawana (niczego nie zdradza)."""
+        name = normalize_username(username)
+        row = self.db.one("SELECT r.salt FROM recovery r JOIN users u ON u.id = r.user_id WHERE u.username = ?", (name,)) if name else None
+        salt = row["salt"] if row else hmac.new(self.secret.encode(), b"recovery|" + name.encode(), hashlib.sha256).hexdigest()[:32]
+        return {"salt": salt, "iterations": self.iterations}
+
+    def _verify_recovery(self, username, recovery_key, ip: str) -> dict:
+        self._ip_check(ip)
+        name, key, now = normalize_username(username), _auth_key(recovery_key), _now()
+        row = self.db.one("SELECT u.id, u.failed, u.locked_until, r.verifier, r.verifier_salt, r.iv, r.data FROM users u "
+                          "JOIN recovery r ON r.user_id = u.id WHERE u.username = ?", (name,)) if name else None
+        if row and row["locked_until"] > now:
+            raise AuthError(f"Za dużo nieudanych prób. Spróbuj za {max(1, round((row['locked_until'] - now) / 60))} min.", 429, "locked")
+        got = _scrypt(key, row["verifier_salt"] if row else "00" * 16)
+        if not row or not hmac.compare_digest(got, row["verifier"]):
+            self._ip_fail_add(ip)
+            if row:
+                self._count_failure(row)
+            raise AuthError("Nazwa użytkownika albo kod odzyskiwania się nie zgadza.", 401, "bad_recovery")
+        return row
+
+    def recovery_open(self, username, recovery_key, ip: str = "?") -> dict:
+        """Szyfrogram klucza sejfu i sejf - do odszyfrowania i zaszyfrowania od nowa w telefonie."""
+        row = self._verify_recovery(username, recovery_key, ip)
+        return {"iv": row["iv"], "data": row["data"], "items": self.vault_list(row["id"])}
+
+    def recovery_reset(self, username, recovery_key, new_key, new_salt, items, ip: str = "?", agent: str = "") -> dict:
+        """Nowe hasło na podstawie kodu: ten sam mechanizm co zmiana hasła, a potem zwykłe zalogowanie."""
+        uid = self._verify_recovery(username, recovery_key, ip)["id"]
+        self._replace_vault(uid, new_key, new_salt, items, None)
+        self.db.execute("UPDATE users SET failed = 0, locked_until = 0, last_login = ? WHERE id = ?", (_now(), uid))
+        return {"token": self._new_token(uid, agent), "user": self.user(uid)}
 
     def delete_user(self, uid: str) -> None:
         with self.db.transaction() as tx:
             tx.execute("DELETE FROM vault_items WHERE user_id = ?", (uid,))
+            tx.execute("DELETE FROM recovery WHERE user_id = ?", (uid,))
             tx.execute("DELETE FROM auth_sessions WHERE user_id = ?", (uid,))
             tx.execute("DELETE FROM invites WHERE created_by = ? AND used_by IS NULL", (uid,))
             tx.execute("DELETE FROM users WHERE id = ?", (uid,))

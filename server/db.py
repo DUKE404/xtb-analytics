@@ -53,6 +53,16 @@ SCHEMA = [
         used_by TEXT,
         used_at INTEGER
     )""",
+    # kod odzyskiwania: klucz szyfrowania sejfu zaszyfrowany kluczem z kodu, który zna tylko użytkownik
+    """CREATE TABLE IF NOT EXISTS recovery (
+        user_id TEXT PRIMARY KEY,
+        salt TEXT NOT NULL,              -- sól do wyprowadzenia kluczy z kodu (w telefonie)
+        verifier TEXT NOT NULL,          -- scrypt(klucz dowodowy z kodu); samego kodu serwer nie zna
+        verifier_salt TEXT NOT NULL,
+        iv TEXT NOT NULL,
+        data TEXT NOT NULL,              -- klucz sejfu zaszyfrowany w telefonie (AES-GCM)
+        created INTEGER NOT NULL
+    )""",
     # publiczne dane rynkowe (kalendarz makro, krzywa rentowności) - przetrwają uśpienie darmowej instancji Render
     """CREATE TABLE IF NOT EXISTS market_cache (
         key TEXT PRIMARY KEY,

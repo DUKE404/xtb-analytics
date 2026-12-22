@@ -105,6 +105,18 @@ class Ctx:
             return br[key]
         return br.iloc[:, 0] if br.shape[1] else pd.Series(dtype=float)
 
+    def bench_full(self, key: str) -> pd.Series:
+        """Dzienne zwroty benchmarku na kalendarzu całej historii portfela (niezależnie od okresu analizy)."""
+        from core.performance import levels_to_returns
+        pf = self.pf_full or self.pf
+        if key not in self.market.benchmarks_base.columns:
+            return pd.Series(dtype=float)
+        return self.memo(("bench_full", key), lambda: levels_to_returns(self.market.benchmarks_base[[key]], pf.dates)[key])
+
+    def export_full(self) -> XTBExport:
+        """Eksport z całej historii w walucie wyświetlania (`export` bywa przycięty do okresu analizy)."""
+        return self.memo("export_full", lambda: convert_export(self.export_raw, self.market.fx, self.market.base))
+
     def asset_returns(self) -> pd.DataFrame:
         return self.memo("asset_returns", lambda: self.market.asset_returns(self.pf.meta).loc[:self.pf.as_of])
 

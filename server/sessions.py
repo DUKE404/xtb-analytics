@@ -10,6 +10,7 @@ import threading
 import time
 
 MAX_SESSIONS = 6          # darmowa instancja ma 512 MB RAM
+MAX_PER_OWNER = 2         # telefon i komputer; każde otwarcie aplikacji tworzy nową sesję, więc starsze ustępują miejsca
 TTL_SECONDS = 3 * 3600
 
 
@@ -33,6 +34,9 @@ class SessionStore:
                 sid = None                                 # cudzy identyfikator: zawsze nowa sesja
             sid = sid or secrets.token_urlsafe(18)
             self._data[sid] = (ctx, time.time(), owner)
+            mine = sorted((s for s, v in self._data.items() if owner is not None and v[2] == owner), key=lambda s: self._data[s][1])
+            for old in mine[:-MAX_PER_OWNER]:
+                del self._data[old]
             self._prune()
         return sid
 

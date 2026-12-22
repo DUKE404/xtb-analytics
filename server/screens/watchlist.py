@@ -1,7 +1,8 @@
-"""Spółki / Lista: pozycje z portfela z bieżącą ceną i zmianą dzienną, najbliższe raporty, dywidendy, wiadomości.
+"""Pozycje / Lista (ceny teraz i zmiana dnia) oraz Pozycje / Wydarzenia (raporty, dywidendy, wiadomości).
 
-Notowania, terminy i nagłówki pochodzą z Yahoo Finance (w trybie demo są zmyślone). Gdy bieżącej ceny nie da
-się pobrać, lista pokazuje ostatnie zamknięcie z historii notowań - ekran działa także bez tych danych.
+Notowania, terminy i nagłówki pochodzą z Yahoo Finance (w trybie demo są zmyślone). Lista potrzebuje samych cen,
+więc nie czeka na terminy i wiadomości każdej spółki. Kwoty i zmiana dnia pochodzą z `live_value` - tej samej
+funkcji, z której korzysta karta na Przeglądzie i widżet, więc wszędzie widać te same liczby.
 """
 from __future__ import annotations
 
@@ -14,9 +15,10 @@ import pandas as pd
 
 from core import companies as C
 from server import blocks as B
+from server.widget import live_value
 
 CLASS_PL = {"STOCK": "akcja", "ETF": "ETF", "CFD": "CFD"}
-SORTS = [("weight", "Waga"), ("change", "Zmiana dzienna"), ("report", "Termin raportu")]
+SORTS = [("weight", "Wielkość"), ("change", "Zmiana dnia"), ("since", "Od zakupu")]
 WD = ["pn.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
 
 
@@ -90,78 +92,106 @@ def _when(q: dict) -> str:
     return "dziś" if day >= today else f"zamknięcie {day:%d.%m}"
 
 
-def _ticker(row: dict) -> str:
-    return next((x.strip() for x in str(row.get("yf_ticker") or "").split("|") if x.strip()), "")
+def _held(ctx):
+    """(portfel z całą historią, kapitał, [(symbol, wiersz mapowania)]) - lista jest zawsze „na dziś”."""
+    pf = ctx.pf_full or ctx.pf
+    qty = pf.qty.iloc[-1]
+    m = ctx.mapping.set_index("symbol")
+    return pf, float(pf.equity.iloc[-1]), [(s, m.loc[s].to_dict() | {"symbol": s}) for s in qty.index
+                                           if abs(qty[s]) > 1e-12 and s in m.index]
 
 
-def _quotes(ctx, items) -> dict:
-    """Notowania „teraz” jednym zapytaniem; w USA z handlem przed i po sesji (data/quotes.py)."""
-    getter = getattr(ctx.provider, "quotes_ext", None)
-    if getter is None:
-        return {}
-    hint = {}
-    for sym, row in items:
-        t = _ticker(row)
-        if t and sym in ctx.market.prices.columns:
-            last = ctx.market.prices[sym].dropna()
-            if len(last):
-                hint[t] = float(last.iloc[-1]) / float(row.get("price_factor") or 1.0)
-    try:
-        return getter([t for t in dict.fromkeys(_ticker(r) for _, r in items) if t], hint=hint)
-    except Exception:
-        return {}
+EMPTY = "W portfelu nie ma otwartych pozycji."
 
 
 def companies_list(ctx, p) -> dict:
-    pf = ctx.pf_full or ctx.pf                      # lista jest zawsze "na dziś", niezależnie od okresu analizy
-    equity = float(pf.equity.iloc[-1])
-    qty = pf.qty.iloc[-1]
-    held = [s for s in qty.index if abs(qty[s]) > 1e-12]
-    if not held or equity <= 0:
-        return {"title": "Lista", "blocks": [B.statement("W portfelu nie ma otwartych pozycji.",
-                                                         "Lista pokazuje instrumenty, które masz teraz na rachunku.")]}
-    m = ctx.mapping.set_index("symbol")
-    items = [(s, m.loc[s].to_dict() | {"symbol": s}) for s in held if s in m.index]
-    today = _today(ctx, pf)
-    # notowania odświeżają się co 10 minut (klucz z numerem dziesięciominutowego okna)
-    briefs = ctx.memo(("briefs", str(today.date()), int(time.time() // 600)), lambda: _briefs(ctx, items, today))
-    quotes = ctx.memo(("quotes_ext", int(time.time() // 300)), lambda: _quotes(ctx, items))
-    exposure = pf.current_exposure()
+    pf, equity, items = _held(ctx)
+    if not items or equity <= 0:
+        return {"title": "Lista", "blocks": [B.statement(EMPTY, "Lista pokazuje instrumenty, które masz teraz na rachunku.")]}
+    live = live_value(ctx)
+    now = {r["symbol"]: r for r in live["positions"]}
+    missing = set(live["missing"])
     avg_open = C.avg_open_price(ctx.export_raw.open) if ctx.export_raw is not None else pd.Series(dtype=float)
+    exposure = pf.current_exposure()
 
-    rows, reports, divs, news, failed, stale = [], [], [], [], [], []
-    quote_times = []
+    rows = []
     for sym, row in items:
-        brief, _err = briefs.get(sym, (None, None))
         name = str(row.get("name") or sym)
         hist = ctx.market.prices[sym] if sym in ctx.market.prices.columns else pd.Series(dtype=float)
-        factor = float(row.get("price_factor") or 1.0)
-        live = quotes.get(_ticker(row))
-        q = None
-        if live:
-            q = {"price": live["price"] * factor, "prev_close": live["ref"] * factor, "time": live.get("time"),
-                 "session": live.get("session"), "close": live["close"] * factor, "date": live.get("date")}
-        else:
-            q = C.quote_from_history(hist)
-            if q:
-                stale.append(name)
-        if not q:
-            failed.append(name)
-            continue
-        if q.get("time"):
-            quote_times.append(str(q["time"]))
-        chg = C.day_change(q["price"], q["prev_close"])
+        q = now.get(sym)
         e = float(exposure.get(sym, 0.0))
         cur = str(row.get("currency") or "")
-        is_cfd = row["asset_class"] == "CFD"
-        r = {"sym": sym, "name": name, "cls": CLASS_PL.get(row["asset_class"], row["asset_class"]),
-             "price": f"{B.f_num(q['price'], 2)} {cur}".strip() if not (is_cfd and not str(sym).endswith("_4")) else B.f_num(q["price"], 2),
-             "chg": chg, "day": e * chg if chg == chg else np.nan, "weight": e / equity,
-             "since": C.since_purchase(q["price"], avg_open.get(sym), 1.0 if e >= 0 else -1.0),
-             "off_high": C.off_high(hist, q["price"]), "report": "–", "report_days": 10 ** 6,
-             "when": _when(q), "session": q.get("session"),
-             "ext": (q["price"] / q["close"] - 1) if q.get("session") in ("pre", "post") and q.get("close") else np.nan}
-        ev = (brief or {}).get("events") if _is_company(sym, row) else None
+        points = row["asset_class"] == "CFD" and not str(sym).endswith("_4")          # CFD na indeks: punkty, nie waluta
+        base = {"sym": sym, "name": name, "cls": CLASS_PL.get(row["asset_class"], row["asset_class"])}
+        if q is None:                                  # bez tickera i historii: wycena po cenie zakupu, bez zmiany dnia
+            rows.append(base | {"price": "–", "chg": np.nan, "day": np.nan, "value": e, "weight": e / equity, "since": np.nan,
+                                "off_high": np.nan, "when": "bez notowań", "session": None})
+            continue
+        price = f"{B.f_num(q['price'], 2)}" + ("" if points else f" {cur}")
+        rows.append(base | {
+            "price": price, "chg": q["change"] if q["change"] is not None else np.nan, "day": q["day"], "value": q["value"],
+            "weight": q["value"] / live["value"] if live["value"] else np.nan,
+            "since": C.since_purchase(q["price"], avg_open.get(sym), 1.0 if e >= 0 else -1.0),
+            "off_high": C.off_high(hist, q["price"]), "when": _when(q), "session": q["session"]})
+    t = pd.DataFrame(rows)
+    sort = p.str("sort", "weight", [s[0] for s in SORTS])
+    t = (t.sort_values("chg", ascending=False) if sort == "change" else t.sort_values("since", ascending=False) if sort == "since"
+         else t.reindex(t["weight"].abs().sort_values(ascending=False).index))
+
+    ch = t.set_index("name")["chg"].dropna()
+    up = int((ch > 0).sum())
+    sessions = set(t["session"].dropna())
+    when = ("Przed sesją w USA" if "pre" in sessions else "Po sesji w USA" if "post" in sessions
+            else "Dziś" if "regular" in sessions else "Na ostatniej sesji")
+    lead = (f"{when} {_plural(up, 'rośnie', 'rosną', 'rośnie')} {up} z {len(ch)} pozycji. Portfel zmienia się o "
+            f"{B.f_pln_signed(live['change'])} ({B.f_pct(live['change_pct'], 2, sign=True)}).")
+    sub = (f"Najmocniej w górę: {ch.idxmax()} {B.f_pct(ch.max(), 1, sign=True)}. "
+           f"Najmocniej w dół: {ch.idxmin()} {B.f_pct(ch.min(), 1, sign=True)}.") if len(ch) > 1 else None
+
+    blocks = [
+        B.statement(lead, sub),
+        B.controls([B.control("sort", "segmented", "Kolejność", sort, SORTS)]),
+        B.holdings([{"name": r["name"], "sub": f"{r['price']} · {r['when']}", "value": r["value"], "share": r["weight"],
+                     "change": r["since"] if sort == "since" else r["chg"], "to": B.position_link(r["sym"])}
+                    for r in t.to_dict("records")], "Twoje pozycje", {"label": "Dodaj pozycję spoza XTB", "to": "companies/manual"}),
+        B.section("Pełna tabela", [
+            B.table(t, [("name", "Pozycja", "text"), ("price", "Cena", "text"), ("chg", "Dzień", "pct", 2, True),
+                        ("day", "Dzień (kwota)", "pln", 0, True), ("value", "Wartość", "pln", 0), ("weight", "Udział", "pct", 1),
+                        ("since", "Od zakupu", "pct", 1, True), ("off_high", "Od szczytu 52 tyg.", "pct", 1),
+                        ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")], None,
+                    "Dzień (kwota) uwzględnia zmianę ceny i kursu waluty. Od zakupu = cena wobec średniej ceny otwarcia, bez walut, "
+                    "dywidend i prowizji. Dla CFD wartość to nominał pozycji.", limit=25)], open_=False),
+    ]
+    if missing:
+        names = sorted(missing)
+        blocks.append(B.note("Bez bieżącego notowania (pokazuję ostatnie zamknięcie z historii): " + ", ".join(names[:8])
+                             + (" i inne" if len(names) > 8 else "") + "."))
+    blocks.append(B.note(f"Źródło: {live['source']}, odświeżane co 5 minut; ceny mogą być opóźnione o kilkanaście minut. Akcje i ETF-y "
+                         "z USA mają też ceny sprzed sesji (od 10:00) i po sesji (do 2:00 czasu polskiego). Skład pochodzi z raportu "
+                         f"XTB z {(ctx.report_date or pf.as_of):%d.%m.%Y}" + (" i z pozycji dodanych ręcznie." if ctx.manual else ".")))
+    return {"title": "Lista", "blocks": blocks}
+
+
+def events(ctx, p) -> dict:
+    """Pozycje / Wydarzenia: najbliższe raporty, dywidendy i wiadomości o spółkach z portfela."""
+    pf, equity, items = _held(ctx)
+    if not items or equity <= 0:
+        return {"title": "Wydarzenia", "blocks": [B.statement(EMPTY, "Tu pojawią się terminy raportów i dywidend Twoich spółek.")]}
+    companies = [(s, r) for s, r in items if _is_company(s, r)]
+    if not companies:
+        return {"title": "Wydarzenia", "blocks": [B.statement("W portfelu nie ma pojedynczych spółek.",
+                                                              "ETF-y i CFD na indeksy nie publikują raportów.")]}
+    today = _today(ctx, pf)
+    briefs = ctx.memo(("briefs", str(today.date()), int(time.time() // 600)), lambda: _briefs(ctx, companies, today))
+    exposure = pf.current_exposure()
+    reports, divs, news, failed = [], [], [], []
+    for sym, row in companies:
+        brief, _err = briefs.get(sym, (None, None))
+        name, cur = str(row.get("name") or sym), str(row.get("currency") or "")
+        e = float(exposure.get(sym, 0.0))
+        ev = (brief or {}).get("events")
+        if not ev:
+            failed.append(name)                       # brak odpowiedzi źródła to nie to samo co brak zapowiedzi
         if ev:
             ecur = ev.get("currency") or cur
             nxt = [pd.Timestamp(x) for x in ev.get("earnings", []) if pd.Timestamp(x) >= today]
@@ -170,7 +200,6 @@ def companies_list(ctx, p) -> dict:
                 days = int((d - today).days)
                 fp = C.fiscal_period(d, ev.get("fy_end_month"))
                 approx = bool(ev.get("estimated")) or len(ev.get("earnings", [])) > 1
-                r["report"], r["report_days"] = f"{d:%d.%m}{'*' if approx else ''} · {_in_days(days)}", days
                 reports.append({"date": d, "name": name, "when": f"{WD[d.weekday()]} {d:%d.%m.%Y}", "days": days,
                                 "what": fp["label"], "status": "szacunkowa" if approx else "potwierdzona",
                                 "weight": abs(e) / equity,
@@ -181,71 +210,23 @@ def companies_list(ctx, p) -> dict:
                 divs.append({"date": dd, "name": name, "when": f"{dd:%d.%m.%Y}", "days": int((dd - today).days),
                              "rate": f"{B.f_num(ev['dividend_rate'], 2)} {ecur}" if ev.get("dividend_rate") else "–",
                              "pay": f"{pd.Timestamp(ev['dividend_date']):%d.%m.%Y}" if ev.get("dividend_date") else "–"})
-        for n in ((brief or {}).get("news") or []) if _is_company(sym, row) else []:
+        for n in (brief or {}).get("news") or []:
             news.append({**n, "tag": name, "sym": sym})
-        rows.append(r)
-
-    if not rows:
-        return {"title": "Lista", "blocks": [
-            B.statement("Nie udało się pobrać notowań dla pozycji z portfela.", "Spróbuj ponownie za chwilę."),
-            B.note("Sprawdź tickery Yahoo w „Dane i ustawienia → Tickery”.", "warn")]}
-
-    t = pd.DataFrame(rows)
-    sort = p.str("sort", "weight", [s[0] for s in SORTS])
-    t = (t.sort_values("chg", ascending=False) if sort == "change"
-         else t.sort_values(["report_days", "name"]) if sort == "report"
-         else t.reindex(t["weight"].abs().sort_values(ascending=False).index))
-    br = C.breadth(t.set_index("name")["chg"], t.set_index("name")["weight"])
-    day_total = float(t["day"].sum(skipna=True))
     reports.sort(key=lambda x: x["date"])
     divs.sort(key=lambda x: x["date"])
 
-    verb = _plural(br["up"], "rośnie", "rosną", "rośnie")
-    sessions = set(t["session"].dropna())
-    when = ("Przed sesją w USA" if "pre" in sessions else "Po sesji w USA" if "post" in sessions
-            else "Dziś" if "regular" in sessions else "Na ostatniej sesji")
-    lead = (f"{when} {verb} {br['up']} z {br['n']} pozycji; razem zmieniają wartość portfela o "
-            f"{B.f_pct(br['contribution'], 2, sign=True)} ({'+' if day_total > 0 else ''}{B.f_pln(day_total)}).")
-    ch = t.set_index("name")["chg"].dropna()
-    sub = (f"Najmocniej w górę: {ch.idxmax()} {B.f_pct(ch.max(), 1, sign=True)}. "
-           f"Najmocniej w dół: {ch.idxmin()} {B.f_pct(ch.min(), 1, sign=True)}.") if len(ch) > 1 else None
-
-    in30 = [x for x in reports if x["days"] <= 30]
-    top = [
-        B.metric("Pozycje na plusie", f"{br['up']} z {br['n']}", "text",
-                 "Ile pozycji z portfela zakończyło ostatnią sesję wyżej niż poprzednią."),
-        B.metric("Zmiana wartości pozycji", br["contribution"], "pct", digits=2, sign=True,
-                 tip="Suma (waga pozycji × jej zmiana dzienna). Szacunek: liczy od wartości pozycji z daty raportu XTB "
-                     "i nie uwzględnia zmiany kursów walut.", note=f"{'+' if day_total > 0 else ''}{B.f_pln(day_total)}"),
-    ]
     if reports:
         f = reports[0]
-        top.append(B.metric("Najbliższy raport", f["name"], "text",
-                            "Spółka z portfela, która jako pierwsza opublikuje wyniki finansowe.",
-                            note=f"{f['when']} · {_in_days(f['days'])} · {f['what']}"))
-        top.append(B.metric("Raporty w ciągu 30 dni", len(in30), "int",
-                            "Ile spółek z portfela publikuje wyniki w najbliższych 30 dniach i jaką część kapitału stanowią. "
-                            "Wokół publikacji kursy ruszają się zwykle mocniej.",
-                            note=f"{B.f_pct(sum(x['weight'] for x in in30), 0)} kapitału"))
-
-    blocks = [
-        B.statement(lead, sub),
-        B.controls([B.control("sort", "segmented", "Kolejność", sort, SORTS)]),
-        B.table(t, [("name", "Pozycja", "text"), ("price", "Cena", "text"), ("chg", "Dzień", "pct", 2, True),
-                    ("day", "Dzień (kwota)", "pln", 0, True), ("weight", "Waga", "pct", 1),
-                    ("since", "Od zakupu", "pct", 1, True), ("off_high", "Od szczytu 52 tyg.", "pct", 1),
-                    ("report", "Raport", "text"), ("when", "Notowanie", "text"), ("cls", "Rodzaj", "text")],
-                "Twoje pozycje",
-                "Dzień = zmiana ceny od zamknięcia poprzedniej sesji; akcje i ETF-y z USA przed sesją i po sesji mają cenę "
-                "z tego handlu (kolumna Notowanie), więc przed sesją Dzień to zmiana od wczorajszego zamknięcia. "
-                "Kwota to szacunek w walucie wyświetlania. Od zakupu = cena wobec średniej ceny otwarcia (bez walut, "
-                "dywidend i prowizji). Gwiazdka przy dacie raportu = data szacunkowa.",
-                limit=25),
-        B.chart(B.hbar(t.set_index("name")["chg"].dropna().sort_values(ascending=False), "pct", 2, signed=True),
-                "Zmiana dzienna", "Zmiana ceny instrumentu od poprzedniego zamknięcia."),
-        B.metrics(top, "W skrócie"),
-    ]
-
+        in30 = [x for x in reports if x["days"] <= 30]
+        lead = f"Najbliższy raport: {f['name']}, {f['when']} ({_in_days(f['days'])})."
+        sub = (f"W ciągu 30 dni wyniki {_plural(len(in30), 'publikuje', 'publikują', 'publikuje')} {len(in30)} "
+               f"{_plural(len(in30), 'spółka', 'spółki', 'spółek')} z portfela, razem {B.f_pct(sum(x['weight'] for x in in30), 0)} kapitału."
+               if in30 else "W ciągu 30 dni żadna spółka z portfela nie publikuje wyników.")
+    elif len(failed) == len(companies):
+        lead, sub = "Źródło nie podało teraz terminów raportów.", "To chwilowy brak odpowiedzi Yahoo Finance, a nie brak wydarzeń. Spróbuj później."
+    else:
+        lead, sub = "Spółki z portfela nie zapowiedziały jeszcze kolejnych raportów.", None
+    blocks = [B.statement(lead, sub)]
     if reports:
         r = pd.DataFrame(reports)
         blocks.append(B.table(r, [("name", "Spółka", "text"), ("when", "Data", "text"), ("days", "Za ile dni", "int"),
@@ -255,8 +236,6 @@ def companies_list(ctx, p) -> dict:
                               "Kwartał ustalam z daty publikacji i końca roku obrotowego spółki; Q4 to zarazem wyniki roczne. "
                               "Konsensus to średnia prognoz analityków. Data „szacunkowa” nie została jeszcze ogłoszona przez spółkę.",
                               limit=15))
-    else:
-        blocks.append(B.note("Nie znalazłem zapowiedzianych terminów raportów dla spółek z portfela."))
     if divs:
         blocks.append(B.table(pd.DataFrame(divs), [("name", "Spółka", "text"), ("when", "Dzień bez prawa do dywidendy", "text"),
                                                    ("days", "Za ile dni", "int"), ("rate", "Dywidenda roczna / akcję", "text"),
@@ -285,17 +264,9 @@ def companies_list(ctx, p) -> dict:
         blocks.append(B.controls([B.control("news", "select", "Pokaż wiadomości", pick,
                                             [("", "Wszystkie spółki")] + names)]))
 
-    if stale:
-        blocks.append(B.note("Bez bieżącego notowania (pokazuję ostatnie zamknięcie z historii): " + ", ".join(stale[:8])
-                             + (" i inne" if len(stale) > 8 else "") + "."))
-    if failed:
-        blocks.append(B.note("Brak notowań dla: " + ", ".join(failed[:8]) + ". Sprawdź ticker w zakładce Tickery.", "warn"))
-    latest = max(quote_times)[:10] if quote_times else None
+    if failed and len(failed) < len(companies):
+        blocks.append(B.note("Yahoo Finance nie podało teraz danych dla: " + ", ".join(failed[:8]) + (" i innych" if len(failed) > 8 else "")
+                             + ". Terminy tych spółek mogą więc brakować.", "warn"))
     src = "dane przykładowe (zmyślone)" if ctx.is_demo else "Yahoo Finance"
-    blocks.append(B.note(f"Źródło: {src}" + (f", najnowsze notowanie z {pd.Timestamp(latest):%d.%m.%Y}" if latest else "")
-                         + ". Ceny mogą być opóźnione o kilkanaście minut; notowania odświeżają się co 5 minut, terminy i "
-                         "wiadomości co 10. Handel przed sesją (od 10:00) i po sesji (do 2:00 czasu polskiego) dotyczy akcji "
-                         "i ETF-ów z USA - przy małych obrotach ceny bywają przypadkowe. Skład portfela "
-                         f"pochodzi z raportu XTB z {(ctx.report_date or pf.as_of):%d.%m.%Y} i nie zależy od wybranego okresu analizy. "
-                         "Terminy raportów potrafią się zmieniać."))
-    return {"title": "Lista", "blocks": blocks}
+    blocks.append(B.note(f"Źródło: {src}. Terminy raportów potrafią się zmieniać."))
+    return {"title": "Wydarzenia", "blocks": blocks}

@@ -32,6 +32,26 @@ def _short(v: float, sig: int = 6) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def _source_price(ctx, sym: str, pf) -> float:
+    """Ostatnia cena instrumentu do dnia wyceny w skali źródła notowań; bez notowań - cena, po której liczy silnik."""
+    if sym in ctx.market.prices.columns:
+        s = ctx.market.prices[sym].dropna().loc[:pf.as_of]
+        if len(s) and s.iloc[-1] > 0:
+            return float(s.iloc[-1])
+    return float(pf.prices[sym].iloc[-1]) if sym in pf.prices else float("nan")
+
+
+def _last_close(ctx, sym: str | None, raw: float, factor: float) -> dict:
+    """Zapas, gdy nie ma bieżącego notowania: dwa ostatnie zamknięcia z historii (wartość = jak w aplikacji)."""
+    pf = ctx.pf_full or ctx.pf
+    out = {"price": raw, "ref": raw, "close": raw, "session": None, "time": None, "date": None}
+    if sym and sym in ctx.market.prices.columns:
+        s = ctx.market.prices[sym].dropna().loc[:pf.as_of]
+        if len(s) >= 2:
+            out |= {"ref": float(s.iloc[-2]) / factor, "date": f"{s.index[-1]:%Y-%m-%d}"}
+    return out
+
+
 def portfolio_legs(ctx) -> dict:
     """Skład portfela jako „nogi” wyceniane bieżącymi notowaniami (ta sama logika dla widżetu i „wartości teraz”).
 
@@ -51,7 +71,9 @@ def portfolio_legs(ctx) -> dict:
             continue
         meta = pf.meta.loc[sym]
         ticker = next((x.strip() for x in str(meta.get("yf_ticker") or "").split("|") if x.strip()), "")
-        price = float(pf.prices[sym].iloc[last]) if sym in pf.prices else float("nan")
+        # cena w skali źródła, nie `pf.prices`: silnik dopasowuje tam notowania do cen transakcji (split, pensy), a bieżące
+        # notowanie przychodzi nieprzeskalowane - mnożnik liczony z ceny dopasowanej zmieniałby wartość portfela
+        price = _source_price(ctx, sym, pf)
         fx = float(pf.fx[sym].iloc[last]) if sym in pf.fx else float("nan")
         factor = float(meta.get("price_factor") or 1.0) or 1.0
         cur = str(meta.get("currency") or base).upper()
@@ -64,7 +86,7 @@ def portfolio_legs(ctx) -> dict:
         if cur != base:
             rates[cur] = fx
         legs.append({"symbol": sym, "ticker": ticker, "mult": mult, "cur": cur if cur != base else None,
-                     "raw": raw, "exposure": float(e), "name": str(meta.get("name") or sym)})
+                     "raw": raw, "exposure": float(e), "name": str(meta.get("name") or sym), "factor": factor})
     # gotówka w innych walutach zmienia wartość razem z kursem: noga na kursie (np. USDPLN=X)
     cash = pf.cash_by_currency.iloc[last] if pf.cash_by_currency is not None else pd.Series(dtype=float)
     for cur, amount in cash.items():
@@ -73,7 +95,7 @@ def portfolio_legs(ctx) -> dict:
             continue
         rate = rates[cur]
         legs.append({"symbol": None, "ticker": f"{cur}{base}=X", "mult": float(amount) / rate, "cur": None,
-                     "raw": rate, "exposure": float(amount), "name": f"gotówka {cur}"})
+                     "raw": rate, "exposure": float(amount), "name": f"gotówka {cur}", "factor": 1.0})
     legs.sort(key=lambda x: -abs(x["exposure"]))
     return {"base": base, "equity": equity, "deposits": float(pf.flows.sum()), "rates": rates, "legs": legs,
             "day": pd.Timestamp(ctx.report_date or pf.as_of).strftime("%Y-%m-%d")}
@@ -139,9 +161,7 @@ def live_value(ctx) -> dict:
         quote = q.get(leg["ticker"])
         if not quote:
             missing.append(leg["name"])
-            v = leg["mult"] * leg["raw"] * fx(leg["cur"], "price")
-            now, ref, close = now + v, ref + v, close + v
-            continue
+            quote = _last_close(ctx, leg["symbol"], leg["raw"], leg["factor"])
         v_now = leg["mult"] * quote["price"] * fx(leg["cur"], "price")
         v_ref = leg["mult"] * quote["ref"] * fx(leg["cur"], "ref")
         v_close = leg["mult"] * quote["close"] * fx(leg["cur"], "price")
@@ -154,7 +174,9 @@ def live_value(ctx) -> dict:
         if quote.get("time"):
             times.append(quote["time"])
         if leg["symbol"]:
-            rows.append({"name": leg["name"], "ticker": leg["ticker"], "session": sess, "price": quote["price"],
+            rows.append({"symbol": leg["symbol"], "name": leg["name"], "ticker": leg["ticker"], "session": sess,
+                         "price": quote["price"] * leg["factor"], "value": v_now, "day": v_now - v_ref,
+                         "time": quote.get("time"), "date": quote.get("date"),
                          "change": quote["price"] / quote["ref"] - 1 if quote["ref"] else None,
                          "ext": quote["price"] / quote["close"] - 1 if sess in ("pre", "post") and quote["close"] else None})
     session = next((s for s in SESSION_ORDER if s in sessions), None)

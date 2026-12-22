@@ -1,7 +1,8 @@
 """Klocki, z których serwer składa ekrany. Interfejs mobilny umie narysować każdy z nich,
 więc nowy ekran to tylko nowa funkcja w Pythonie - bez zmian we froncie.
 
-Rodzaje bloków: statement, metrics, chart, table, note, bullets, controls, section, download, feed, live.
+Rodzaje bloków: holdings, attention, links, live, statement, metrics, chart, table, note, bullets, controls, section, download, feed, live,
+holdings, attention, links.
 Formaty liczb (`fmt`): pln (kwota w walucie wyświetlania), zl (zawsze złote), pct, num, int, days,
 x (mnożnik), text.
 Kolory serii: numer miejsca w palecie 0-7 albo nazwa: 'neutral', 'pos', 'neg'.
@@ -12,6 +13,7 @@ import contextvars
 import math
 import re
 from datetime import date, datetime
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
@@ -108,6 +110,12 @@ def f_pln(x, digits: int = 0) -> str:
     return _money(x, digits, cur_sign())
 
 
+def f_pln_signed(x, digits: int = 0) -> str:
+    """Zmiana kwoty: plus przy wzroście, minus przy spadku."""
+    s = f_pln(x, digits)
+    return "+" + s if x is not None and math.isfinite(float(x)) and round(float(x), digits) > 0 else s
+
+
 def f_zl(x, digits: int = 0) -> str:
     """Kwota zawsze w złotych (podatki)."""
     return _money(x, digits, "zł")
@@ -140,7 +148,7 @@ def statement(text: str, sub: str | None = None) -> dict:
 # Etykiety pokazywane po polsku; objaśnienie nadal szukane pod nazwą oryginalną (klucz w TOOLTIPS).
 LABELS_PL = {"Max drawdown": "Maks. obsunięcie", "Hit rate": "Skuteczność (hit rate)",
              "Payoff ratio": "Średni zysk / średnia strata", "Expectancy": "Oczekiwany wynik transakcji",
-             "Top 5 pozycji": "5 największych pozycji"}
+             "Top 5 pozycji": "5 największych pozycji", "CAGR": "Średnio rocznie (CAGR)"}
 
 
 def metric(label: str, value, fmt: str = "num", tip: str | None = None, digits: int | None = None,
@@ -295,8 +303,28 @@ def curve(labels: list[str], series: list[dict], fmt: str = "pct", digits: int |
                         "color": s.get("color", i % 8)} for i, s in enumerate(series)]}
 
 
-def live(path: str, title: str | None = None, caption: str | None = None) -> dict:
-    """Karta dociągana przez telefon po narysowaniu ekranu (GET /api/session/<sid>/<path>) - np. wartość portfela
-    z bieżących notowań. Ekran nie czeka na sieć; gdy zapytanie się nie uda, karta po prostu znika."""
-    return {"kind": "live", "path": path, "title": title, "caption": caption}
+def live(path: str, title: str | None = None, caption: str | None = None, value=None, asof: str | None = None) -> dict:
+    """Główna liczba ekranu: od razu `value` (wycena na dzień `asof`), a po chwili bieżące notowania dociągnięte przez
+    telefon (GET /api/session/<sid>/<path>). Ekran nie czeka na sieć; gdy zapytanie się nie uda, zostaje `value`."""
+    return {"kind": "live", "path": path, "title": title, "caption": caption, "value": value, "asof": asof}
 
+
+def holdings(items: list[dict], title: str | None = None, more: dict | None = None) -> dict:
+    """Pozycje jako dotykalne wiersze: {"name", "sub", "value" (kwota), "share", "change" (ułamek), "to" (adres ekranu)}.
+    `more`: {"label", "to"} - przycisk pod listą."""
+    return {"kind": "holdings", "title": title, "items": items, "more": more}
+
+
+def attention(items: list[dict], title: str) -> dict:
+    """Krótka lista rzeczy do sprawdzenia: {"title", "text", "to", "tone": info / warn / good}."""
+    return {"kind": "attention", "title": title, "items": items}
+
+
+def links(items: list[dict]) -> dict:
+    """Przejścia do innych ekranów: {"label", "to"}."""
+    return {"kind": "links", "items": items}
+
+
+def position_link(symbol: str) -> str:
+    """Adres karty pozycji (symbol jest częścią adresu, więc znaki specjalne są kodowane)."""
+    return f"companies/position/{quote(str(symbol), safe='')}"

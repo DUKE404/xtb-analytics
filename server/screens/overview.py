@@ -1,8 +1,10 @@
-"""Ekran Przegląd (6 kluczowych liczb, krzywa kapitału, obsunięcie, skład) i podgląd wczytanych danych."""
+"""Ekran Przegląd (wartość teraz, co sprawdzić, wynik w okresach, największe pozycje) i podgląd wczytanych danych."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
+from core import cfd, dividends
 from core import performance as perf
 from core import risk
 from server import blocks as B
@@ -15,60 +17,120 @@ def _var95(ctx) -> float:
     return risk.var_historical(risk.pnl_series(r, exp), 0.95)
 
 
+WINDOWS = [("Tydzień", pd.DateOffset(days=7)), ("Miesiąc", pd.DateOffset(months=1)), ("Od początku roku", None),
+           ("12 miesięcy", pd.DateOffset(years=1))]
+
+
+def period_table(pf, bench: pd.Series) -> pd.DataFrame:
+    """Wynik (kwota bez wpłat) i stopa zwrotu portfela obok benchmarku w kilku oknach kończących się dziś.
+    Okno dłuższe niż historia portfela jest pomijane - wiersz „Całość” i tak ją pokazuje."""
+    last, first = pf.dates[-1], pf.dates[0]
+    starts = [(n, last - o if o is not None else pd.Timestamp(year=last.year - 1, month=12, day=31)) for n, o in WINDOWS]
+    rows = []
+    for name, start in [x for x in starts if x[1] >= first] + [("Całość", None)]:
+        keep = pf.dates > start if start is not None else np.ones(len(pf.dates), dtype=bool)
+        if not keep.any():
+            continue
+        k = int(np.argmax(keep))
+        before = float(pf.equity.iloc[k - 1]) if k > 0 else 0.0
+        b = bench.reindex(pf.dates)[keep].dropna() if len(bench) else bench
+        rows.append({"period": name, "pnl": float(pf.equity.iloc[-1]) - before - float(pf.flows[keep].sum()),
+                     "ret": perf.total_return(pf.returns[keep]), "bench": perf.total_return(b) if len(b) else np.nan})
+    return pd.DataFrame(rows)
+
+
+def _attention(ctx, p, pf) -> list[dict]:
+    """Co wymaga uwagi - same fakty z danych, najwyżej cztery, od najważniejszych. Bez rekomendacji."""
+    out = []
+    report = ctx.report_date
+    if not ctx.is_demo and report is not None:
+        age = int((pd.Timestamp.today().normalize() - report).days)
+        if age > 14:
+            out.append({"title": f"Eksport z XTB ma {age} dni", "to": "import/import", "tone": "warn",
+                        "text": "Późniejszych transakcji, wpłat i dywidend tu nie ma. Wgraj nowy plik."})
+    unmapped = [s for s in ctx.mapping.loc[(ctx.mapping["yf_ticker"] == "") & (ctx.mapping["stooq_ticker"] == ""), "symbol"]
+                if s in pf.qty.columns and abs(pf.qty[s].iloc[-1]) > 1e-12]
+    if unmapped:
+        out.append({"title": "Pozycje bez notowań: " + ", ".join(unmapped[:3]), "to": "import/mapping", "tone": "warn",
+                    "text": "Liczę je po cenie zakupu. Uzupełnij ticker, żeby wycena była prawdziwa."})
+    if ctx.has_cfd and not ctx.exclude_cfd:
+        dist = cfd.leverage_summary(pf, ctx.export_full().open)["distance_to_stop_out"]
+        if dist == dist and dist < 0.15:
+            out.append({"title": f"Do stop outu CFD brakuje ruchu o {B.f_pct(dist, 1)}", "to": "risk/risk-cfd", "tone": "warn",
+                        "text": "Po takim ruchu przeciwko pozycjom broker zacznie je zamykać."})
+    if not getattr(p, "recovery", True):
+        out.append({"title": "Konto bez kodu odzyskiwania", "to": "import/settings", "tone": "warn",
+                    "text": "Bez niego zapomniane hasło oznacza utratę danych. Utworzenie zajmuje chwilę."})
+    dd = perf.drawdown_series(pf.returns)
+    if len(dd) > 20:
+        now = float(dd.iloc[-1])
+        if now <= -0.10:
+            peak = dd.index[(dd >= -1e-12).values.nonzero()[0][-1]] if (dd >= -1e-12).any() else dd.index[0]
+            out.append({"title": f"Portfel jest {B.f_pct(-now, 1)} poniżej szczytu", "to": "perf/perf-summary", "tone": "info",
+                        "text": f"Szczyt był {peak:%d.%m.%Y}. Statystyki pokazują, jak długo trwały wcześniejsze spadki."})
+        elif now >= -1e-12:
+            out.append({"title": "Portfel na najwyższym poziomie w historii", "to": "perf/perf-summary", "tone": "good",
+                        "text": "Mierzone stopą zwrotu, więc wpłaty nie mają na to wpływu."})
+    pay = dividends.payments(ctx.export_full().cash)
+    recent = pay[pay["day"] > pf.as_of - pd.Timedelta(days=30)]
+    if len(recent) and recent["net"].sum() > 0:
+        out.append({"title": f"Dywidendy z ostatnich 30 dni: {B.f_pln(recent['net'].sum())} netto", "to": "perf/perf-dividends", "tone": "good",
+                    "text": ", ".join(dict.fromkeys(str(pf.meta["name"].get(s, s)) for s in recent["symbol"][::-1] if s))[:80] or "Bez symbolu."})
+    if pf.as_of.month <= 4 and pf.dates[0].year < pf.as_of.year:
+        out.append({"title": f"Sezon na PIT-38 za {pf.as_of.year - 1}", "to": "tax/tax", "tone": "info",
+                    "text": "Zestawienie sprzedaży i dywidend jest gotowe do sprawdzenia i eksportu."})
+    return out[:4]
+
+
 def overview(ctx, p) -> dict:
-    pf = ctx.pf
+    """Ekran startowy: zawsze cały portfel „na dziś”, niezależnie od okresu analizy wybranego dla Wyników i Ryzyka."""
+    pf = ctx.pf_full or ctx.pf
     equity = float(pf.equity.iloc[-1])
-    s = perf.summary(pf.returns, ctx.bench_series(p.bench), p.rf, pf.flows, equity)
+    bench = ctx.bench_full(p.bench)
+    s = perf.summary(pf.returns, None, p.rf, pf.flows, equity)
     var95 = _var95(ctx)
-
     pnl = pf.total_pnl()
-    start = pf.dates[0].strftime('%d.%m.%Y')
-    lead = (f"Portfel jest wart {B.f_pln(equity)}. Od {start} {'zarobił' if pnl >= 0 else 'stracił'} "
-            f"{B.f_pln(abs(pnl))}, a stopa zwrotu (TWR) to {B.f_pct(s['total_return'], 1, sign=True)}.")
-    base = "Kapitał na start okresu i wpłaty netto" if ctx.since_date is not None else "Wpłaty netto"
-    if var95 == var95:  # nie NaN
-        sub = (f"{base}: {B.f_pln(pf.invested_capital())}. W 19 dni na 20 dzisiejszy portfel nie powinien "
-               f"stracić w ciągu dnia więcej niż {B.f_pln(var95)} ({B.f_pct(var95 / equity, 1)} kapitału).")
-    else:
-        sub = (f"{base}: {B.f_pln(pf.invested_capital())}. Portfel jest w gotówce - nie ma dziś otwartych "
-               "pozycji, które mogłyby tracić na wartości.")
+    lead = (f"Od {pf.dates[0]:%d.%m.%Y} portfel {'zarobił' if pnl >= 0 else 'stracił'} {B.f_pln(abs(pnl))} "
+            f"przy {B.f_pln(pf.invested_capital())} wpłat netto.")
     eq = pd.DataFrame({"Portfel": pf.equity, "Wpłaty netto": pf.flows.cumsum()})
-    dd = perf.drawdown_series(pf.returns).to_frame("Obsunięcie")
+    bname = ctx.bench_label(p.bench)
+    per = period_table(pf, bench)
     blocks = [
-        B.statement(lead, sub),
-        B.live("live", "Wartość teraz",
-               "Skład z raportu XTB wyceniony bieżącymi notowaniami; akcje i ETF-y z USA także przed sesją i po sesji. "
-               "Kursy walut też bieżące. Ceny mogą być opóźnione o kilkanaście minut."),
-        B.chart(B.line(eq, "pln", 0, delta="abs", group="overview"), "Wartość portfela a wpłacony kapitał"),
-        B.metrics([
-            B.metric("Wartość portfela", equity, "pln"),
-            B.metric("Wynik całkowity", pnl, "pln", sign=True, note=B.f_pct(s["total_return"], 1, sign=True) + " stopa zwrotu (TWR)"),
-            B.metric("CAGR", s["cagr"], "pct"),
-            B.metric("Max drawdown", s["max_drawdown"], "pct"),
-            B.metric("Sharpe", s["sharpe"], "num"),
-            B.metric("VaR 95% na 1 dzień", var95, "pln", tip="VaR",
-                     note=(B.f_pct(var95 / equity, 2) + " kapitału") if var95 == var95 else None),
-        ]),
-        B.chart(B.line(dd, "pct", 1, colors={"Obsunięcie": "neg"}, area=True, zero=True, group="overview"), "Obsunięcie od szczytu",
-                "Liczone na stopie zwrotu, więc wpłaty go nie maskują."),
+        B.live("live", "Wartość portfela", None, equity, f"{pf.as_of:%Y-%m-%d}"),
+        B.statement(lead),
     ]
-
-    val, exp = pf.current_value(), pf.current_exposure()
-    if len(val):
-        tbl = pd.DataFrame({
-            "name": pf.meta["name"].reindex(val.index), "class": pf.meta["asset_class"].reindex(val.index),
-            "qty": pf.qty.iloc[-1].reindex(val.index), "price": pf.prices.iloc[-1].reindex(val.index),
-            "currency": pf.meta["currency"].reindex(val.index), "value": val,
-            "exposure": exp.reindex(val.index), "share": exp.reindex(val.index) / equity,
-        }).sort_values("exposure", ascending=False)
-        blocks.append(B.table(tbl, [("name", "Pozycja", "text"), ("share", "Udział", "pct", 1), ("exposure", "Ekspozycja", "pln"),
-                                    ("value", "Wartość / wynik CFD", "pln"), ("qty", "Ilość", "num", 4),
-                                    ("price", "Cena", "num", 2), ("currency", "Waluta", "text"), ("class", "Klasa", "text")],
-                              title="Aktualny skład",
-                              caption=f"Gotówka: {B.f_pln(pf.cash.iloc[-1])} ({B.f_pct(pf.cash.iloc[-1] / equity)} kapitału). "
-                                      "Dla CFD „wartość” to niezrealizowany wynik, a „ekspozycja” to nominał pozycji."))
+    todo = _attention(ctx, p, pf)
+    if todo:
+        blocks.append(B.attention(todo, "Warto sprawdzić"))
+    blocks += [
+        B.chart(B.line(eq, "pln", 0, delta="abs"), "Wartość a wpłacony kapitał"),
+        B.table(per, [("period", "Okres", "text"), ("pnl", "Wynik", "pln", 0, True), ("ret", "Portfel", "pct", 1, True),
+                      ("bench", bname.split(" (")[0], "pct", 1, True)], "Wynik w okresach",
+                f"Wynik bez wpłat i wypłat. Stopa zwrotu portfela (TWR) obok indeksu {bname}; indeks zmienisz w Ustawieniach. "
+                "Liczone z zamknięć sesji."),
+    ]
+    exp = pf.current_exposure()
+    if len(exp):
+        top = exp.reindex(exp.abs().sort_values(ascending=False).index)
+        cls = {"STOCK": "Akcja", "ETF": "ETF", "CFD": "CFD"}
+        blocks.append(B.holdings([
+            {"name": str(pf.meta["name"].get(s, s)), "sub": cls.get(pf.meta["asset_class"].get(s), ""), "value": float(e),
+             "share": float(e) / equity if equity > 0 else None, "change": None, "to": B.position_link(s)}
+            for s, e in top.head(5).items()], "Największe pozycje",
+            {"label": f"Wszystkie pozycje ({len(top)})", "to": "companies/companies-list"}))
     else:
         blocks.append(B.note("Portfel jest obecnie w całości w gotówce."))
+    blocks.append(B.metrics([
+        B.metric("Stopa zwrotu (TWR)", s["total_return"], "pct", sign=True),
+        B.metric("CAGR", s["cagr"], "pct", sign=True),
+        B.metric("Max drawdown", s["max_drawdown"], "pct"),
+        B.metric("Sharpe", s["sharpe"], "num"),
+        B.metric("VaR 95% na 1 dzień", var95, "pln", tip="VaR",
+                 note=(f"W 19 dni na 20 strata nie przekracza tej kwoty ({B.f_pct(var95 / equity, 1)} kapitału)")
+                 if var95 == var95 and equity > 0 else None),
+        B.metric("Gotówka", float(pf.cash.iloc[-1]), "pln", tip="Wolne środki na rachunkach, przeliczone na walutę wyświetlania.",
+                 note=B.f_pct(float(pf.cash.iloc[-1]) / equity, 1) + " kapitału" if equity > 0 else None),
+    ], "Zwrot i ryzyko"))
     return {"title": "Przegląd", "blocks": blocks}
 
 
