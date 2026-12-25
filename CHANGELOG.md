@@ -1,6 +1,11 @@
 # Zmiany
 
-## 2.0.0 (gałąź `wersja-2.0`, niewdrożona)
+## 2.0.1
+
+- Przegląd: wykres procentowy „Ile naprawdę zarabiam” (zysk od wpłaconego kapitału obok stopy zwrotu TWR).
+- Naprawione: data wyceny w nagłówku nachodziła na treść ekranu.
+
+## 2.0.0 (22.12.2026)
 
 ### Nowe
 - Natychmiastowy start: ostatnie ekrany od razu z zaszyfrowanej kopii w telefonie, także bez sieci.

@@ -421,3 +421,21 @@ def test_closed_positions_are_reachable_from_the_list():
     card = strict_json(c.get(f"/api/session/{sid}/screen/position?symbol={first['to'].split('/')[-1]}"))
     result = next(b for b in card["blocks"] if b["kind"] == "metrics")["items"][0]["value"]
     assert card["blocks"][0]["text"].startswith("Pozycja zamknięta") and result == pytest.approx(first["value"], abs=0.01)
+
+
+def test_gain_on_capital_counts_profit_not_deposits():
+    from core.performance import gain_on_capital
+    d = pd.date_range("2026-01-01", periods=5)
+    #        wpłata 1000 | zysk 100 | wpłata 1000 | wypłata 1500 | zysk 100
+    eq = pd.Series([1000.0, 1100.0, 2100.0, 600.0, 700.0], d)
+    fl = pd.Series([1000.0, 0.0, 1000.0, -1500.0, 0.0], d)
+    assert gain_on_capital(eq, fl).round(6).tolist() == [0.0, 0.1, 0.05, 0.05, 0.1]
+    assert gain_on_capital(eq * 0, fl * 0).isna().all()
+
+
+def test_overview_gain_chart_matches_headline_profit():
+    ctx = ctx_of([op("AAPL.US", 5, D0)])
+    blocks, _ = scr(ctx, "overview")
+    b = next(x for x in blocks if x.get("title") == "Ile naprawdę zarabiam")
+    pf = ctx.pf
+    assert b["chart"]["series"][0]["values"][-1] == pytest.approx(pf.total_pnl() / pf.invested_capital(), abs=1e-4)

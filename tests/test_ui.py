@@ -575,7 +575,9 @@ def test_desktop_layout_has_sidebar_and_tiles(desktop):
     tiles = page.locator(".ledger > li")
     a, b = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
     assert abs(a["y"] - b["y"]) < 2 and b["x"] > a["x"] + 150                         # kafelki obok siebie
-    assert page.locator("figure.chart").nth(0).bounding_box()["width"] > 900          # samotny wykres na całą szerokość
+    one, two = (page.locator("figure.chart").nth(i).bounding_box() for i in (0, 1))
+    assert abs(one["y"] - two["y"]) < 2 and two["x"] > one["x"] + 400                  # wykres kwotowy i procentowy obok siebie
+    assert page.evaluate("document.querySelector('#bar-meta').getBoundingClientRect().bottom <= document.querySelector('#bar').getBoundingClientRect().bottom")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     shot(page, "d1-overview", full=False)
     page.locator("#tabs button", has_text="Wyniki").click()
@@ -1467,3 +1469,12 @@ def test_retry_really_fetches_screen_shown_from_memory(page, base_url):
     with page.expect_request("**/screen/risk-var**", timeout=15000):
         page.locator("#sync button").tap()
     page.wait_for_function("document.querySelector('#sync').hidden", timeout=30000)
+
+
+@pytest.mark.parametrize("root", ["16px", "20px", "24px"])
+def test_header_date_does_not_cover_content(page, root):
+    page.evaluate("(s) => { document.documentElement.style.fontSize = s; }", root)
+    page.evaluate("""() => { document.querySelector('.view-btn').textContent = '3 z 3 rachunków · PLN';
+        document.querySelector('#bar-meta div').textContent = 'wycena 25.12 · skład z 11.11'; }""")
+    over = page.evaluate("document.querySelector('#bar-meta').getBoundingClientRect().bottom - document.querySelector('#bar').getBoundingClientRect().bottom")
+    assert over <= 0, over

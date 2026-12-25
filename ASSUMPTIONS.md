@@ -548,3 +548,6 @@ tu zastosowania.
 - **CFD a kurs waluty**: od kursu zależy otwarty wynik CFD, nie nominał. W wartości teraz i w widżecie wynik CFD jest razem z gotówką osobną
   nogą na kursie; format tekstu widżetu się nie zmienił, ale tekst trzeba udostępnić ponownie, żeby widżet liczył poprawnie.
 - **CAGR** pokazujemy od ok. 11 miesięcy historii; wcześniej roczna stopa z kilku tygodni to przypadkowa, wielka liczba.
+- **„Ile naprawdę zarabiam”**: zysk (wartość minus wpłaty netto) dzielony przez najwyższy dotychczasowy stan wpłat netto. Zwykłe dzielenie przez
+  bieżące wpłaty netto zawyżałoby procent po wypłacie. Obok stoi TWR, bo te liczby odpowiadają na różne pytania: ile zarobiły wpłacone
+  pieniądze, a jak radziły sobie same inwestycje. Różnica bywa duża, gdy większość kapitału wpłacono niedawno.

@@ -17,6 +17,16 @@ def twr_index(returns: pd.Series, base: float = 100.0) -> pd.Series:
     return base * (1.0 + _clean(returns)).cumprod()
 
 
+def gain_on_capital(equity: pd.Series, flows: pd.Series) -> pd.Series:
+    """Zysk (wartość minus wpłaty netto) jako ułamek wpłaconego kapitału, dzień po dniu.
+
+    Mianownik to najwyższy dotychczasowy stan wpłat netto: bez wypłat są to po prostu wpłaty netto, a po wypłacie
+    procent nie skacze w górę tylko dlatego, że na rachunku zostało mniej wpłaconych pieniędzy."""
+    paid = flows.cumsum()
+    capital = paid.cummax()
+    return (equity - paid) / capital.where(capital > 0)
+
+
 def total_return(returns: pd.Series) -> float:
     r = _clean(returns)
     return float((1.0 + r).prod() - 1.0) if len(r) else np.nan

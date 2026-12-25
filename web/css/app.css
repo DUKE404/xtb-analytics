@@ -44,7 +44,7 @@
   --gutter: 16px;
   --card-pad: 16px;
   --radius: 14px;
-  --bar-h: 3.25rem;
+  --bar-h: 4.125rem;
   --tabs-h: 3.625rem;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -579,7 +579,7 @@ pre.json { margin: 0; padding: 12px; background: var(--panel); border-radius: 8p
 /* ---------- szeroki ekran: stanowisko analityka ----------
    Boczny panel z całą nawigacją, liczby w kafelkach, wykresy parami. Treść ta sama co w telefonie. */
 @media (min-width: 64em) {
-  :root { --gutter: 36px; --side: 236px; --bar-h: 4rem; --card-pad: 20px; }
+  :root { --gutter: 36px; --side: 236px; --bar-h: 4.5rem; --card-pad: 20px; }
   body { font-size: 0.9688rem; }
   #app { max-width: none; margin: 0; padding-left: var(--side); }
   .bar, .subnav, .viewbar, main { max-width: 1360px; margin-left: auto; margin-right: auto; }

@@ -13,7 +13,7 @@ Aplikacja jest wyłącznie analityczna. Nie loguje się do konta XTB, nie skład
 
 | Dział | Co tam znajdziesz |
 |---|---|
-| **Przegląd** | Wartość portfela teraz i zmiana dnia, „Warto sprawdzić”, wynik w okresach obok indeksu, największe pozycje, 6 kluczowych liczb |
+| **Przegląd** | Wartość portfela teraz i zmiana dnia, „Warto sprawdzić”, zysk w procentach wpłat, wynik w okresach obok indeksu, największe pozycje, 6 kluczowych liczb |
 | **Pozycje** | Lista z cenami, karta każdej pozycji (skąd wziął się wynik, transakcje na wykresie), raporty i wiadomości, wycena spółek |
 | **Wyniki** | TWR i XIRR, CAGR, Sharpe, Sortino, Calmar, obsunięcia, beta i alfa; porównanie z WIG20, WIG, S&P 500 i MSCI World w PLN; zwroty miesięczne; dywidendy; atrybucja wyniku na pozycje, sektory, kraje i waluty |
 | **Ryzyko** | VaR i CVaR 95%/99% na 1 i 10 dni trzema metodami; korelacje i udział pozycji w ryzyku; ekspozycje i koncentracja; czynniki Fama-French; dźwignia i odległość do stop outu na CFD |
