@@ -229,22 +229,25 @@ def table(df: pd.DataFrame, columns: list[tuple], title: str | None = None, capt
 # Wykresy
 # --------------------------------------------------------------------------- #
 
-def gain_line(equity: pd.Series, flows: pd.Series, index_returns: pd.Series | None = None, index_name: str = "Indeks") -> dict:
-    """Zysk w procentach wpłaconego kapitału obok tych samych wpłat w indeksie (core.performance.gain_on_capital, same_flows).
+def gain_line(equity: pd.Series, flows: pd.Series, indexes: dict[str, pd.Series] | None = None) -> dict:
+    """Zysk w procentach wpłaconego kapitału obok tych samych wpłat w indeksach (core.performance.gain_on_capital, same_flows).
+    `indexes`: nazwa -> dzienne zwroty.
 
-    Telefon liczy obie linie od nowa dla każdego wybranego okresu (web/js/charts.js, gainWindow), dlatego dostaje
-    wartości, narastające wpłaty i poziom indeksu; `values` to wynik dla całej historii."""
+    Telefon liczy linie od nowa dla każdego wybranego okresu (web/js/charts.js, gainWindow), dlatego dostaje
+    wartości, narastające wpłaty i poziomy indeksów; `values` to wynik dla całej historii."""
     from core import performance as perf
     df = pd.DataFrame({"Twój portfel": perf.gain_on_capital(equity, flows)})
-    raw = pd.DataFrame({"equity": equity, "paid": flows.cumsum()})
-    r = index_returns.reindex(equity.index) if index_returns is not None and len(index_returns) else None
-    # indeks bez notowań z początku historii nie nadaje się do porównania - udawałby zerowy wynik
-    if r is not None and r.notna().any() and (r.first_valid_index() - equity.index[0]).days <= 7:
-        df[index_name] = perf.gain_on_capital(perf.same_flows(r, flows), flows)
-        raw["level"] = (1.0 + r.fillna(0.0)).cumprod()
+    levels = pd.DataFrame(index=equity.index)
+    for name, returns in (indexes or {}).items():
+        r = returns.reindex(equity.index)
+        # indeks bez notowań z początku historii nie nadaje się do porównania - udawałby zerowy wynik
+        if r.notna().any() and (r.first_valid_index() - equity.index[0]).days <= 7:
+            df[name] = perf.gain_on_capital(perf.same_flows(r, flows), flows)
+            levels[name] = (1.0 + r.fillna(0.0)).cumprod()
     out = line(df, "pct", 1, colors={"Twój portfel": 0}, zero=True, group="value")
-    raw = raw.loc[pd.DatetimeIndex(out["x"])]
-    out["gain"] = {c: _round(raw[c].values, 6 if c == "level" else 2) for c in raw.columns}
+    x = pd.DatetimeIndex(out["x"])
+    out["gain"] = {"equity": _round(equity.loc[x].values, 2), "paid": _round(flows.cumsum().loc[x].values, 2),
+                   "levels": [_round(levels.loc[x, c].values, 6) for c in levels.columns]}
     return out
 
 

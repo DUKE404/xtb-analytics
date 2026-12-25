@@ -102,24 +102,29 @@ const PRESETS = [
 /** Zysk w procentach kapitału w oknie [lo, hi]: portfel i te same wpłaty w indeksie, obie linie od zera na początku okna.
  *  Kapitał = wartość na początku okna + późniejsze wpłaty netto (najwyższy dotychczasowy stan), jak gain_on_capital
  *  w core/performance.py. Całość zaczyna się przed pierwszą wpłatą, więc jej kapitałem są same wpłaty. */
-export function gainWindow({ equity, paid, level }, lo, hi) {
-  const whole = lo === 0;
+export function gainWindow({ equity, paid, levels = [] }, lo, hi) {
+  const whole = lo === 0, end = Math.min(hi + 1, equity.length - 1);
   const start = whole ? 0 : equity[lo], paid0 = whole ? 0 : paid[lo];
-  const mine = equity.map(() => null), index = level ? equity.map(() => null) : null;
-  let money = null, moneyIndex = null, peak = 0, value = start;
-  for (let i = lo; i <= Math.min(hi + 1, equity.length - 1); i++) {
+  const views = [equity, ...levels].map(() => equity.map(() => null)), money = views.map(() => null);
+  const values = levels.map(() => start);
+  let peak = 0;
+  for (let i = lo; i <= end; i++) {
     const capital = start + paid[i] - paid0;
     peak = Math.max(peak, capital);
-    if (index && value !== null && (whole || i > lo)) {
-      value = (value + paid[i] - (i ? paid[i - 1] : 0)) * (level[i] / (i ? level[i - 1] : 1));
-      if (value < 0) value = null;                          // wypłacono więcej, niż byłoby w indeksie
+    if (whole || i > lo) {
+      levels.forEach((level, k) => {
+        if (values[k] === null) return;
+        values[k] = (values[k] + paid[i] - (i ? paid[i - 1] : 0)) * (level[i] / (i ? level[i - 1] : 1));
+        if (values[k] < 0) values[k] = null;                // wypłacono więcej, niż byłoby w indeksie
+      });
     }
     if (!(peak > 0)) continue;
-    mine[i] = (equity[i] - capital) / peak;
-    if (index && value !== null) index[i] = (value - capital) / peak;
-    if (i <= hi) { money = equity[i] - capital; moneyIndex = index && value !== null ? value - capital : null; }
+    [equity[i], ...values].forEach((v, k) => {
+      views[k][i] = v === null ? null : (v - capital) / peak;
+      if (i <= hi) money[k] = v === null ? null : v - capital;
+    });
   }
-  return { views: index ? [mine, index] : [mine], money: index ? [money, moneyIndex] : [money] };
+  return { views, money };
 }
 
 const MIN_SPAN = 5;     // najmniejsze okno: tyle punktów
@@ -169,12 +174,16 @@ function lineChart(spec) {
     const zoomed = lo > 0 || hi < n - 1;
     const parts = [];
     if (money) {
-      const item = (label, text, v) => el("span", {}, `${label} `, el("b", { class: v >= 0 ? "pos" : "neg" }, text));
-      money.forEach((v, k) => { if (isNum(v)) parts.push(item(spec.series[k].name, fmt(v, "pln", 0, true), v)); });
-      if (isNum(money[0]) && isNum(money[1])) {
-        const pp = (view[0][hi] - view[1][hi]) * 100;
-        parts.push(item("Różnica", `${fmt(money[0] - money[1], "pln", 0, true)} (${fmt(pp, "num", 1, true)} pkt proc.)`, money[0] - money[1]));
-      }
+      const tone = (v) => (v >= 0 ? "pos" : "neg");
+      money.forEach((v, k) => {
+        if (!isNum(v)) return;
+        const row = el("span", { class: "gain-row" }, `${spec.series[k].name} `, el("b", { class: tone(v) }, fmt(v, "pln", 0, true)));
+        if (k && isNum(money[0])) {
+          const d = money[0] - v, pp = (view[0][hi] - view[k][hi]) * 100;
+          row.append(el("small", {}, "Ty wobec indeksu: ", el("b", { class: tone(d) }, `${fmt(d, "pln", 0, true)} (${fmt(pp, "num", 1, true)} pkt proc.)`)));
+        }
+        parts.push(row);
+      });
     }
     if (spec.delta && (zoomed || spec.rebase)) {
       view.forEach((vals, k) => {

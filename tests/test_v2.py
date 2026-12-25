@@ -439,7 +439,10 @@ def test_overview_gain_chart_matches_headline_profit():
     b = next(x for x in blocks if x.get("title") == "Ile naprawdę zarabiam")
     pf = ctx.pf
     assert b["chart"]["series"][0]["values"][-1] == pytest.approx(pf.total_pnl() / pf.invested_capital(), abs=1e-4)
-    assert len(b["chart"]["series"]) == 2 and len(b["chart"]["gain"]["level"]) == len(b["chart"]["x"])
+    names = lambda **kw: [s["name"] for s in next(x for x in scr(ctx, "overview", **kw)[0] if x.get("title") == "Ile naprawdę zarabiam")["chart"]["series"]]
+    assert names() == ["Twój portfel", "MSCI World ETF (w PLN)", "Nasdaq 100 (w PLN)"]
+    assert names(bench="NDX") == ["Twój portfel", "Nasdaq 100 (w PLN)"]            # bez dwóch takich samych linii
+    assert [len(v) for v in b["chart"]["gain"]["levels"]] == [len(b["chart"]["x"])] * 2
 
 
 def test_same_flows_in_index():

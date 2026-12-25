@@ -328,6 +328,8 @@ th[aria-sort="ascending"] .th-sort::after { border-bottom-color: var(--brass); b
 .chart-tools .spacer { flex: 1 0 6px; }
 .window-sum { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 0.7812rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .window-sum b { font-weight: 600; }
+.window-sum .gain-row { flex: 1 0 100%; }
+.window-sum small { display: block; font-size: inherit; }
 .window-sum b.pos { color: var(--pos); }
 .window-sum b.neg { color: var(--neg); }
 .window-sum .window-dates { color: var(--ink-2); }

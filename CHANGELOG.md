@@ -1,5 +1,9 @@
 # Zmiany
 
+## 2.0.3
+
+- „Ile naprawdę zarabiam”: Nasdaq 100 jako stała druga linia porównania, obok indeksu z Ustawień; różnica liczona wobec każdego.
+
 ## 2.0.2
 
 - „Ile naprawdę zarabiam” liczy się od nowa dla wybranego okresu (1M, 3M, YTD, przesuwanie suwaka) i pokazuje obok te same wpłaty

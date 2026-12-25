@@ -553,3 +553,4 @@ tu zastosowania.
 - **Porównanie z indeksem na tym wykresie**: te same wpłaty i wypłaty w te same dni, włożone w indeks - bez prowizji, podatku i kosztów
   przewalutowania. Zestawienie własnego zysku od wpłat ze zwykłą stopą zwrotu indeksu byłoby nieuczciwe, bo indeks „miałby” cały kapitał
   od pierwszego dnia. Stopę zwrotu obok indeksu (TWR) pokazują „Wynik w okresach” i Wyniki → Benchmarki.
+- **Nasdaq 100 na tym wykresie jest zawsze**, obok indeksu z Ustawień (gdy to ten sam indeks, jest jedna linia). To indeks cenowy, bez dywidend.

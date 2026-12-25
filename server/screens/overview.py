@@ -99,6 +99,7 @@ def overview(ctx, p) -> dict:
             f"przy {B.f_pln(pf.invested_capital())} wpłat netto.")
     eq = pd.DataFrame({"Portfel": pf.equity, "Wpłaty netto": pf.flows.cumsum()})
     bname = ctx.bench_label(p.bench)
+    indexes = {ctx.bench_label(k): r for k in dict.fromkeys([p.bench, "NDX"]) if len(r := ctx.bench_full(k))}
     per = period_table(pf, bench)
     blocks = [
         B.live("live", "Wartość portfela", None, equity, f"{pf.as_of:%Y-%m-%d}"),
@@ -109,9 +110,10 @@ def overview(ctx, p) -> dict:
         blocks.append(B.attention(todo, "Warto sprawdzić"))
     blocks += [
         B.chart(B.line(eq, "pln", 0, delta="abs", group="value"), "Wartość a wpłacony kapitał"),
-        B.chart(B.gain_line(pf.equity, pf.flows, bench, bname), "Ile naprawdę zarabiam",
+        B.chart(B.gain_line(pf.equity, pf.flows, indexes), "Ile naprawdę zarabiam",
                 "Zysk podzielony przez kapitał: ten z początku wybranego okresu plus późniejsze wpłaty. "
-                + (f"{bname}: wynik, gdyby te same kwoty w te same dni trafiły w indeks. Zmienisz go w Ustawieniach." if len(bench) else "")),
+                + ("Indeksy: wynik, gdyby te same kwoty w te same dni trafiły w indeks. Nasdaq 100 jest tu zawsze, drugi wybierzesz w Ustawieniach."
+                   if indexes else "")),
         B.table(per, [("period", "Okres", "text"), ("pnl", "Wynik", "pln", 0, True), ("ret", "Portfel", "pct", 1, True),
                       ("bench", "Indeks", "pct", 1, True)], "Wynik w okresach",
                 f"Wynik bez wpłat i wypłat. Stopa zwrotu portfela (TWR) obok indeksu: {bname}. Indeks zmienisz w Ustawieniach. "
