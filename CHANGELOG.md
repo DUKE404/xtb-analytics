@@ -1,5 +1,11 @@
 # Zmiany
 
+## 2.0.2
+
+- „Ile naprawdę zarabiam” liczy się od nowa dla wybranego okresu (1M, 3M, YTD, przesuwanie suwaka) i pokazuje obok te same wpłaty
+  w wybranym indeksie, z różnicą w kwocie i w punktach procentowych. Linia TWR zniknęła z tego wykresu: jest w tabeli „Wynik w okresach”.
+- Przyciski zakresu na wykresach zaczynają od ostatniego zamknięcia przed okresem, tak jak tabela „Wynik w okresach”.
+
 ## 2.0.1
 
 - Przegląd: wykres procentowy „Ile naprawdę zarabiam” (zysk od wpłaconego kapitału obok stopy zwrotu TWR).

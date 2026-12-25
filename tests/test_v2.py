@@ -439,3 +439,20 @@ def test_overview_gain_chart_matches_headline_profit():
     b = next(x for x in blocks if x.get("title") == "Ile naprawdę zarabiam")
     pf = ctx.pf
     assert b["chart"]["series"][0]["values"][-1] == pytest.approx(pf.total_pnl() / pf.invested_capital(), abs=1e-4)
+    assert len(b["chart"]["series"]) == 2 and len(b["chart"]["gain"]["level"]) == len(b["chart"]["x"])
+
+
+def test_same_flows_in_index():
+    from core.performance import same_flows
+    d = pd.date_range("2026-01-01", periods=4)
+    r = pd.Series([0.0, 0.1, 0.0, -0.5], d)
+    assert same_flows(r, pd.Series([1000.0, 0.0, 500.0, 0.0], d)).round(6).tolist() == [1000.0, 1100.0, 1600.0, 800.0]
+    out = same_flows(r, pd.Series([1000.0, 0.0, -1500.0, 0.0], d))               # wypłacono więcej, niż dałby indeks
+    assert out.notna().tolist() == [True, True, False, False]
+
+
+def test_own_portfolio_equals_index_with_same_flows_when_returns_match():
+    """Portfel, który zarabia dokładnie tyle co indeks, musi dać na wykresie tę samą linię - inaczej porównanie jest krzywe."""
+    from core.performance import same_flows
+    pf = ctx_of([op("AAPL.US", 50, D0)], [cash("DEPOSIT", "2026-02-10", 30000), cash("WITHDRAWAL", "2026-06-10", -10000)]).pf
+    assert same_flows(pf.returns, pf.flows).to_numpy() == pytest.approx(pf.equity.to_numpy(), rel=1e-9)

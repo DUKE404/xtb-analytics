@@ -98,8 +98,6 @@ def overview(ctx, p) -> dict:
     lead = (f"Od {pf.dates[0]:%d.%m.%Y} portfel {'zarobił' if pnl >= 0 else 'stracił'} {B.f_pln(abs(pnl))} "
             f"przy {B.f_pln(pf.invested_capital())} wpłat netto.")
     eq = pd.DataFrame({"Portfel": pf.equity, "Wpłaty netto": pf.flows.cumsum()})
-    gain = perf.gain_on_capital(pf.equity, pf.flows)
-    earned = pd.DataFrame({"Zysk od wpłat": gain, "Stopa zwrotu (TWR)": perf.twr_index(pf.returns, 1.0).reindex(pf.dates) - 1.0})
     bname = ctx.bench_label(p.bench)
     per = period_table(pf, bench)
     blocks = [
@@ -111,10 +109,9 @@ def overview(ctx, p) -> dict:
         blocks.append(B.attention(todo, "Warto sprawdzić"))
     blocks += [
         B.chart(B.line(eq, "pln", 0, delta="abs", group="value"), "Wartość a wpłacony kapitał"),
-        B.chart(B.line(earned, "pct", 1, colors={"Zysk od wpłat": 0, "Stopa zwrotu (TWR)": "neutral"}, zero=True, group="value"),
-                "Ile naprawdę zarabiam",
-                f"Zysk od wpłat: {B.f_pln(pnl)} podzielone przez wpłacony kapitał, czyli ile zarobiły Twoje pieniądze. "
-                "TWR pomija wielkość i moment wpłat: pokazuje, jak radziły sobie same inwestycje. Oba od początku portfela."),
+        B.chart(B.gain_line(pf.equity, pf.flows, bench, bname), "Ile naprawdę zarabiam",
+                "Zysk podzielony przez kapitał: ten z początku wybranego okresu plus późniejsze wpłaty. "
+                + (f"{bname}: wynik, gdyby te same kwoty w te same dni trafiły w indeks. Zmienisz go w Ustawieniach." if len(bench) else "")),
         B.table(per, [("period", "Okres", "text"), ("pnl", "Wynik", "pln", 0, True), ("ret", "Portfel", "pct", 1, True),
                       ("bench", "Indeks", "pct", 1, True)], "Wynik w okresach",
                 f"Wynik bez wpłat i wypłat. Stopa zwrotu portfela (TWR) obok indeksu: {bname}. Indeks zmienisz w Ustawieniach. "

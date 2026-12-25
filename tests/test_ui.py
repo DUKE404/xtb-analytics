@@ -6,6 +6,7 @@ Pomijany, gdy nie ma Playwrighta lub przeglądarki. Zrzuty ekranu: ustaw UI_SHOT
 import os
 import threading
 
+import pandas as pd
 import pytest
 
 pw = pytest.importorskip("playwright.sync_api")
@@ -1478,3 +1479,34 @@ def test_header_date_does_not_cover_content(page, root):
         document.querySelector('#bar-meta div').textContent = 'wycena 25.12 · skład z 11.11'; }""")
     over = page.evaluate("document.querySelector('#bar-meta').getBoundingClientRect().bottom - document.querySelector('#bar').getBoundingClientRect().bottom")
     assert over <= 0, over
+
+
+def test_gain_chart_recomputes_for_range_and_compares_with_index(page, base_url):
+    fig = page.locator("figure.chart", has_text="Ile naprawdę zarabiam")
+    spec = page.evaluate("""async () => { const a = await import('/js/api.js'); const s = await a.screen('overview');
+        return s.blocks.find((b) => b.title === 'Ile naprawdę zarabiam').chart; }""")
+    js = lambda lo, hi: page.evaluate("async ([g, lo, hi]) => (await import('/js/charts.js')).gainWindow(g, lo, hi)", [spec["gain"], lo, hi])
+    from core.performance import gain_on_capital, same_flows
+    x = pd.DatetimeIndex(spec["x"])
+    eq, paid, level = (pd.Series(spec["gain"][k], x) for k in ("equity", "paid", "level"))
+    n = len(x)
+    full = js(0, n - 1)
+    for k in (0, 1):                                                              # całość = to, co policzył serwer
+        assert full["views"][k] == pytest.approx(spec["series"][k]["values"], abs=2e-5)
+    lo = n - 130                                                                  # okno: kapitał startowy = wartość na jego początku
+    flows = paid.diff()[lo:].copy()
+    flows.iloc[0] = eq.iloc[lo]
+    r = level.pct_change()[lo:].copy()
+    r.iloc[0] = 0.0
+    win = js(lo, n - 1)
+    assert win["views"][0][lo:] == pytest.approx(gain_on_capital(eq[lo:], flows).tolist(), abs=1e-5)
+    assert win["views"][1][lo:] == pytest.approx(gain_on_capital(same_flows(r, flows), flows).tolist(), abs=1e-5)
+    assert [win["views"][k][lo] for k in (0, 1)] == pytest.approx([0, 0], abs=1e-9)
+
+    total = fig.locator(".window-sum").inner_text()
+    assert "Twój portfel" in total and "Różnica" in total and "pkt proc." in total
+    row = page.locator(".blk-table", has_text="Wynik w okresach").locator("tr", has_text="Miesiąc").locator("td").nth(1).inner_text()
+    fig.locator(".chart-tools button", has_text="1M").tap()
+    page.wait_for_function("(t) => ![...document.querySelectorAll('.window-sum')].some((e) => e.innerText === t)", arg=total)
+    clean = lambda t: t.replace("\u00a0", " ").replace("\u202f", " ").strip()
+    assert "Twój portfel " + clean(row) in clean(fig.locator(".window-sum").inner_text())      # ta sama kwota co w tabeli

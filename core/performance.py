@@ -27,6 +27,20 @@ def gain_on_capital(equity: pd.Series, flows: pd.Series) -> pd.Series:
     return (equity - paid) / capital.where(capital > 0)
 
 
+def same_flows(returns: pd.Series, flows: pd.Series) -> pd.Series:
+    """Wartość, jaką miałyby te same wpłaty i wypłaty w tych samych dniach, gdyby trafiały w indeks o podanych zwrotach.
+
+    Wpłata pracuje od dnia, w którym przyszła - tak samo liczy silnik portfela. Gdy wypłaty przekroczyły to, co byłoby
+    w indeksie, dalsze porównanie nie ma sensu (NaN)."""
+    out, value = np.full(len(flows), np.nan), 0.0
+    for i, (r, f) in enumerate(zip(returns.reindex(flows.index).fillna(0.0).to_numpy(), flows.to_numpy())):
+        value = (value + f) * (1.0 + r)
+        if value < 0:
+            break
+        out[i] = value
+    return pd.Series(out, flows.index)
+
+
 def total_return(returns: pd.Series) -> float:
     r = _clean(returns)
     return float((1.0 + r).prod() - 1.0) if len(r) else np.nan

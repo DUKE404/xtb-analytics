@@ -99,6 +99,29 @@ const PRESETS = [
   { id: "3y", label: "3L", from: (end) => isoShift(end, 36) },
 ];
 
+/** Zysk w procentach kapitału w oknie [lo, hi]: portfel i te same wpłaty w indeksie, obie linie od zera na początku okna.
+ *  Kapitał = wartość na początku okna + późniejsze wpłaty netto (najwyższy dotychczasowy stan), jak gain_on_capital
+ *  w core/performance.py. Całość zaczyna się przed pierwszą wpłatą, więc jej kapitałem są same wpłaty. */
+export function gainWindow({ equity, paid, level }, lo, hi) {
+  const whole = lo === 0;
+  const start = whole ? 0 : equity[lo], paid0 = whole ? 0 : paid[lo];
+  const mine = equity.map(() => null), index = level ? equity.map(() => null) : null;
+  let money = null, moneyIndex = null, peak = 0, value = start;
+  for (let i = lo; i <= Math.min(hi + 1, equity.length - 1); i++) {
+    const capital = start + paid[i] - paid0;
+    peak = Math.max(peak, capital);
+    if (index && value !== null && (whole || i > lo)) {
+      value = (value + paid[i] - (i ? paid[i - 1] : 0)) * (level[i] / (i ? level[i - 1] : 1));
+      if (value < 0) value = null;                          // wypłacono więcej, niż byłoby w indeksie
+    }
+    if (!(peak > 0)) continue;
+    mine[i] = (equity[i] - capital) / peak;
+    if (index && value !== null) index[i] = (value - capital) / peak;
+    if (i <= hi) { money = equity[i] - capital; moneyIndex = index && value !== null ? value - capital : null; }
+  }
+  return { views: index ? [mine, index] : [mine], money: index ? [money, moneyIndex] : [money] };
+}
+
 const MIN_SPAN = 5;     // najmniejsze okno: tyle punktów
 
 /** Wykres liniowy z przybliżaniem: przyciski zakresu, +/−, mini-wykres z suwakiem okna, uszczypnięcie
@@ -118,7 +141,9 @@ function lineChart(spec) {
 
   // wartości w oknie: przy `rebase` każda seria startuje od 100 w pierwszym punkcie okna
   let view = spec.series.map((s) => s.values);
+  let money = null;                  // zysk w kwocie na końcu okna (wykres zysku od kapitału)
   const recompute = () => {
+    if (spec.gain) { ({ views: view, money } = gainWindow(spec.gain, lo, hi)); return; }
     if (!spec.rebase) { view = spec.series.map((s) => s.values); return; }
     view = spec.series.map((s) => {
       let base = null;
@@ -143,6 +168,14 @@ function lineChart(spec) {
   const drawSummary = () => {
     const zoomed = lo > 0 || hi < n - 1;
     const parts = [];
+    if (money) {
+      const item = (label, text, v) => el("span", {}, `${label} `, el("b", { class: v >= 0 ? "pos" : "neg" }, text));
+      money.forEach((v, k) => { if (isNum(v)) parts.push(item(spec.series[k].name, fmt(v, "pln", 0, true), v)); });
+      if (isNum(money[0]) && isNum(money[1])) {
+        const pp = (view[0][hi] - view[1][hi]) * 100;
+        parts.push(item("Różnica", `${fmt(money[0] - money[1], "pln", 0, true)} (${fmt(pp, "num", 1, true)} pkt proc.)`, money[0] - money[1]));
+      }
+    }
     if (spec.delta && (zoomed || spec.rebase)) {
       view.forEach((vals, k) => {
         const a = firstIn(vals), b = lastIn(vals);
@@ -158,7 +191,7 @@ function lineChart(spec) {
 
   // ---- pasek narzędzi
   const tools = el("div", { class: "chart-tools hscroll", role: "toolbar", "aria-label": "Zakres wykresu" });
-  const presets = PRESETS.map((p) => ({ ...p, start: indexFrom(spec.x, p.from(spec.x[n - 1])) }))
+  const presets = PRESETS.map((p) => ({ ...p, start: indexTo(spec.x, p.from(spec.x[n - 1])) }))      // od ostatniego zamknięcia przed okresem, jak w tabeli „Wynik w okresach”
     .filter((p) => p.start > 0 && n - 1 - p.start >= MIN_SPAN - 1);
   const chips = presets.map((p) => {
     const b = el("button", { type: "button", "aria-pressed": "false" }, p.label);

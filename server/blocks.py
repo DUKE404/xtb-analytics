@@ -229,6 +229,25 @@ def table(df: pd.DataFrame, columns: list[tuple], title: str | None = None, capt
 # Wykresy
 # --------------------------------------------------------------------------- #
 
+def gain_line(equity: pd.Series, flows: pd.Series, index_returns: pd.Series | None = None, index_name: str = "Indeks") -> dict:
+    """Zysk w procentach wpłaconego kapitału obok tych samych wpłat w indeksie (core.performance.gain_on_capital, same_flows).
+
+    Telefon liczy obie linie od nowa dla każdego wybranego okresu (web/js/charts.js, gainWindow), dlatego dostaje
+    wartości, narastające wpłaty i poziom indeksu; `values` to wynik dla całej historii."""
+    from core import performance as perf
+    df = pd.DataFrame({"Twój portfel": perf.gain_on_capital(equity, flows)})
+    raw = pd.DataFrame({"equity": equity, "paid": flows.cumsum()})
+    r = index_returns.reindex(equity.index) if index_returns is not None and len(index_returns) else None
+    # indeks bez notowań z początku historii nie nadaje się do porównania - udawałby zerowy wynik
+    if r is not None and r.notna().any() and (r.first_valid_index() - equity.index[0]).days <= 7:
+        df[index_name] = perf.gain_on_capital(perf.same_flows(r, flows), flows)
+        raw["level"] = (1.0 + r.fillna(0.0)).cumprod()
+    out = line(df, "pct", 1, colors={"Twój portfel": 0}, zero=True, group="value")
+    raw = raw.loc[pd.DatetimeIndex(out["x"])]
+    out["gain"] = {c: _round(raw[c].values, 6 if c == "level" else 2) for c in raw.columns}
+    return out
+
+
 def line(df: pd.DataFrame, fmt: str = "num", digits: int | None = None, colors: dict | None = None,
          area: bool = False, zero: bool = False, max_points: int = 1500, rebase: bool = False,
          delta: str | None = None, group: str | None = None, zoom: bool = True) -> dict:
